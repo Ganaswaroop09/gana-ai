@@ -103,6 +103,11 @@ class PipoOverlayService : Service() {
     private var isScreenInteractive by mutableStateOf(true)
 
     private var pendingClarificationCandidates: List<LaunchableApp> = emptyList()
+
+    // Action the model asked the user to confirm. Held until the answer arrives, then
+    // executed (yes) or dropped (no, standby, dismiss, new command).
+    private var pendingAiAction: com.ganaai.app.ai.AiAction? = null
+    private var consecutiveRecognitionFailures = 0
     private var isDismissing = false
     private var isMicFgsActive = false
     private var hasStartedForeground = false
@@ -342,8 +347,19 @@ class PipoOverlayService : Service() {
             }
         }
 
-        overlayView = view
-        windowManager.addView(view, layoutParams)
+        if (!Settings.canDrawOverlays(this)) {
+            // Overlay permission can be revoked while the service starts. Adding the view
+            // then throws BadTokenException, so check again right before the add.
+            dismissAndStop()
+            return
+        }
+        try {
+            windowManager.addView(view, layoutParams)
+            overlayView = view
+        } catch (e: Exception) {
+            android.util.Log.w("GanaOverlay", "Could not add the Pipo overlay view", e)
+            dismissAndStop()
+        }
     }
 
     private fun toggleVoiceListening() {
@@ -366,6 +382,7 @@ class PipoOverlayService : Service() {
      */
     private fun startNewListeningSession() {
         if (isDismissing || !isScreenInteractive) return
+        consecutiveRecognitionFailures = 0
 
         if (gameMonitor.isGameInForeground()) {
             dismissAndStop()
@@ -484,6 +501,20 @@ class PipoOverlayService : Service() {
                                 return@startOneShot
                             }
                             is ContinuousListeningController.RetryDecision.RetryAfter -> {
+                                consecutiveRecognitionFailures++
+                                if (consecutiveRecognitionFailures > MAX_CONSECUTIVE_RECOGNITION_FAILURES) {
+                                    // The recognizer has failed repeatedly: stop the loop instead of
+                                    // keeping the microphone service alive forever.
+                                    consecutiveRecognitionFailures = 0
+                                    stopGameWatch()
+                                    setStatusBubble(null)
+                                    enterStandbyMode()
+                                    showTemporaryStatus(
+                                        "Speech recognition keeps failing. Tap Pipo to try again.",
+                                        autoHideMs = 3200L,
+                                    )
+                                    return@startOneShot
+                                }
                                 // Silently wait with adaptive backoff, then restart recognition.
                                 if (listeningController.isMicEnabled && !listeningController.isSpeaking) {
                                     setStatusBubble(null)
@@ -523,6 +554,8 @@ class PipoOverlayService : Service() {
 
     private fun handleSpokenCommand(spokenText: String, isFollowUp: Boolean) {
         if (isDismissing) return
+        // A command was understood, so the retry budget starts again.
+        consecutiveRecognitionFailures = 0
         if (gameMonitor.isGameInForeground()) {
             dismissAndStop()
             return
@@ -564,11 +597,25 @@ class PipoOverlayService : Service() {
         )
         when (localCmd) {
             VoiceCommand.ConfirmYes -> {
+                val pending = pendingAiAction
+                if (pending != null) {
+                    // The user just approved the action the model asked about: run it now
+                    // instead of dropping it and restarting listening.
+                    pendingAiAction = null
+                    val result = actionExecutor.executeAiActions(
+                        actions = listOf(pending),
+                        defaultReply = "Done.",
+                        skipConfirmation = true,
+                    )
+                    executeResult(spokenText, result)
+                    return
+                }
                 scheduleNextListeningCycle(delayMs = RESTART_SETTLE_DELAY_MS, isFollowUp = true)
                 return
             }
             VoiceCommand.ConfirmNo -> {
                 // IMPORTANT: Saying "No" enters static standby — never closes/removes Pipo!
+                pendingAiAction = null
                 enterStandbyMode()
                 return
             }
@@ -769,6 +816,8 @@ class PipoOverlayService : Service() {
         if (result.clarificationCandidates.isNotEmpty()) {
             pendingClarificationCandidates = result.clarificationCandidates
         }
+        // A result that carries no pending action clears any earlier one.
+        pendingAiAction = result.pendingConfirmationAction
 
         speakReply(
             replyText = result.replyText,
@@ -848,7 +897,8 @@ class PipoOverlayService : Service() {
         if (!gameMonitor.hasUsageAccess()) return
         gameWatchJob = serviceScope.launch {
             while (pipoState == PipoState.LISTENING) {
-                delay(1200L)
+                // 3 s is enough to notice a game opening without polling UsageStats every 1.2 s.
+                delay(GAME_WATCH_INTERVAL_MS)
                 if (gameMonitor.isGameInForeground()) {
                     dismissAndStop()
                     break
@@ -947,7 +997,7 @@ class PipoOverlayService : Service() {
         val willShow = !text.isNullOrBlank()
         statusText = text
         if (overlayView != null && wasShowing != willShow && !isMenuOpen) {
-            positionOverlayForExpandedWidth(expanded = willShow, expandedPx = dpToPx(232f))
+            positionOverlayForExpandedWidth(expanded = willShow, expandedPx = dpToPx(STATUS_BUBBLE_RESERVE_DP))
         }
     }
 
@@ -986,7 +1036,7 @@ class PipoOverlayService : Service() {
                 if (isDragging) {
                     val bounds = computeSafeBounds()
                     val bubblePx = dpToPx(preferencesState.pipoFloatingSizeDp) + dpToPx(8f)
-                    val extraW = if (!statusText.isNullOrBlank()) dpToPx(232f) else 0
+                    val extraW = if (!statusText.isNullOrBlank()) dpToPx(STATUS_BUBBLE_RESERVE_DP) else 0
                     val maxX = (bounds.right - (bubblePx + extraW)).coerceAtLeast(bounds.left)
                     layoutParams.x = (startParamX + dx).roundToInt().coerceIn(bounds.left, maxX)
                     layoutParams.y = (startParamY + dy).roundToInt().coerceIn(bounds.top, (bounds.bottom - bubblePx).coerceAtLeast(bounds.top))
@@ -1080,7 +1130,7 @@ class PipoOverlayService : Service() {
     private fun snapToNearestEdge(animate: Boolean) {
         val bounds = computeSafeBounds()
         val bubblePx = dpToPx(preferencesState.pipoFloatingSizeDp) + dpToPx(8f)
-        val extraW = if (!statusText.isNullOrBlank()) dpToPx(232f) else 0
+        val extraW = if (!statusText.isNullOrBlank()) dpToPx(STATUS_BUBBLE_RESERVE_DP) else 0
         val maxX = (bounds.right - (bubblePx + extraW)).coerceAtLeast(bounds.left)
         val targetX = if (layoutParams.x + bubblePx / 2 < (bounds.left + bounds.right) / 2) {
             isDockedLeft = true
@@ -1113,7 +1163,7 @@ class PipoOverlayService : Service() {
         val bubblePx = dpToPx(preferencesState.pipoFloatingSizeDp) + dpToPx(8f)
         val widthPx = when {
             isMenuOpen -> bubblePx + dpToPx(156f)
-            !statusText.isNullOrBlank() -> bubblePx + dpToPx(232f)
+            !statusText.isNullOrBlank() -> bubblePx + dpToPx(STATUS_BUBBLE_RESERVE_DP)
             else -> bubblePx
         }
         val heightPx = if (isMenuOpen) dpToPx(308f) else bubblePx
@@ -1236,7 +1286,14 @@ class PipoOverlayService : Service() {
                 startForeground(NOTIFICATION_ID, notification, fgsType)
                 hasStartedForeground = true
                 isMicFgsActive = includeMic
-            } catch (_: SecurityException) {
+            } catch (e: SecurityException) {
+                // The microphone type was refused (usually a missing runtime permission).
+                // Keep the overlay alive as specialUse, but leave a trace instead of failing silently.
+                android.util.Log.w(
+                    "GanaOverlay",
+                    "Foreground service type microphone was refused; continuing without it",
+                    e,
+                )
                 startForeground(
                     NOTIFICATION_ID,
                     notification,
@@ -1258,6 +1315,11 @@ class PipoOverlayService : Service() {
         private const val NOTIFICATION_ID = 3001
         private const val REQUEST_CODE_DISMISS = 3002
         private const val RESTART_SETTLE_DELAY_MS = 280L
+        private const val GAME_WATCH_INTERVAL_MS = 3000L
+        // The status bubble is capped at 236 dp in FloatingPipoContent plus its 10 dp spacing
+        // and 4 dp padding, so reserving 232 dp clipped it at the screen edge.
+        private const val STATUS_BUBBLE_RESERVE_DP = 250f
+        private const val MAX_CONSECUTIVE_RECOGNITION_FAILURES = 6
         private const val POST_TTS_SETTLE_DELAY_MS = 380L
 
         fun start(context: Context) {
@@ -1270,10 +1332,10 @@ class PipoOverlayService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, PipoOverlayService::class.java).apply {
-                action = ACTION_DISMISS
-            }
-            context.startService(intent)
+            // stopService never starts the service, so asking a stopped overlay to stop can no
+            // longer create it for a frame (the bubble used to flash on screen). All teardown
+            // happens in onDestroy, which the system calls for stopService.
+            runCatching { context.stopService(Intent(context, PipoOverlayService::class.java)) }
         }
     }
 }

@@ -116,6 +116,15 @@ object VoiceCommandParser {
         "pause the video",
         "pause playback",
         "pause media",
+        "stop music",
+        "stop the music",
+        "stop song",
+        "stop the song",
+        "stop playing",
+        "stop playback",
+        "stop media",
+        "stop the video",
+        "stop video",
     )
 
     private val MEDIA_RESUME_PHRASES = setOf(

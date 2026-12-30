@@ -5,7 +5,21 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
-    id("com.google.gms.google-services")
+}
+
+// Firebase is optional for local development. The google-services plugin hard-fails
+// the build when app/google-services.json is missing, and that file is git-ignored,
+// so a clean clone could never build. Apply the plugin only when the file is there.
+// Without it the app still compiles and runs; email/password and Google sign-in then
+// fail at runtime with the message AuthScreens already shows.
+val googleServicesConfig = rootProject.file("app/google-services.json")
+if (googleServicesConfig.exists()) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.lifecycle(
+        "google-services.json not found in app/: building without Firebase. " +
+            "Sign-in will fail at runtime until it is added.",
+    )
 }
 
 // Read GEMINI_API_KEY safely from local.properties (git-ignored).
@@ -72,10 +86,17 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Never fall back to the debug key: a release build signed with the debug
+            // certificate is not installable from Play and cannot be trusted for updates.
+            // Without keystore.properties the release APK is left unsigned instead.
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                logger.lifecycle(
+                    "keystore.properties not found: the release APK will be unsigned. " +
+                        "Add keystore.properties to sign a release build.",
+                )
+                null
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -149,4 +170,7 @@ dependencies {
     implementation("com.google.code.gson:gson:2.10.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // Pure-JVM unit tests (no device or Android SDK required to run them).
+    testImplementation("junit:junit:4.13.2")
 }

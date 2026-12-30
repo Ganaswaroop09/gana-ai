@@ -19,7 +19,12 @@ class GanaApplication : Application() {
     val authManager: FirebaseAuthManager by lazy { FirebaseAuthManager() }
     val firestoreSync: FirestoreSyncRepository by lazy { FirestoreSyncRepository() }
     val chatRepository: ChatRepository by lazy {
-        ChatRepository(chatDao = database.chatDao(), firestoreSync = firestoreSync)
+        ChatRepository(chatDao = database.chatDao(), firestoreSync = firestoreSync).also { repository ->
+            // Seed the owner from the restored Firebase session. The floating overlay can run
+            // without the dashboard ever being composed, and its chats must land in the same
+            // account bucket as the rest of the history.
+            runCatching { repository.setOwnerUid(authManager.userId) }
+        }
     }
     val preferencesRepository: GanaPreferencesRepository by lazy { GanaPreferencesRepository(this) }
     val assistantEngine: GanaAssistantEngine by lazy { GanaAssistantEngine() }

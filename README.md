@@ -2,8 +2,8 @@
 
 On-demand Android AI voice assistant featuring **Pipo**, built with **Kotlin**, **Jetpack Compose**, and **Material 3**.
 
-> **Current status:** **Stage 4.1 Standby Update complete** (live partial speech text, 5s follow-up prompt, YES listens / NO & 10s no-response enter static standby, dynamic installed app launcher, zero Gemini API yet).
-> Gemini AI understanding, screen capture, and long-press app shortcut are **not** active yet.
+> **Current status:** version 1.0.5 (versionCode 6), a working prototype rather than a release build. Pipo runs local voice commands, Gemini chat with an allow-listed action layer, WhatsApp and phone-call flows, the floating overlay, Ask About Screen (overlay and dashboard), in-app search and Spotify control.
+> Still missing: any unit or instrumentation tests, and a backend proxy for the Gemini key, which is currently compiled into the app.
 
 ## Stage 1–4.1 Features
 
@@ -37,8 +37,12 @@ On-demand Android AI voice assistant featuring **Pipo**, built with **Kotlin**, 
 
 ## Build
 
-Requires Android SDK 35 and JDK 17/21.
+Requires JDK 17 (or 21) and Android SDK 35. The Gradle wrapper is committed, so a local Gradle install is not needed.
 
 ```bash
-gradle assembleDebug
+./gradlew assembleDebug
 ```
+
+**Firebase is optional for a first build.** `app/google-services.json` is git-ignored, so the `google-services` plugin is applied only when that file exists (see `app/build.gradle.kts`). A clone without it builds and installs, which is what the wrapper and the optional plugin are for. Be aware that the Firebase-backed screens (welcome, sign-in, cloud history) need it: without `google-services.json` there is no Firebase app to talk to, so the app is only usable once you add the file. Add your own `app/google-services.json` to enable them — `firebase/README.md` has the console steps.
+
+**Release builds are never signed with the debug key.** Without `keystore.properties` the release APK is left unsigned, so `./gradlew assembleRelease` produces `app-release-unsigned.apk`. Add `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) to sign it.

@@ -90,7 +90,7 @@ object CommunicationHelpers {
         defaultCountryCode: String = "91",
     ): String {
         val waDigits = toWhatsAppDigits(phoneNumber, defaultCountryCode)
-        val encodedText = URLEncoder.encode(message, "UTF-8")
+        val encodedText = URLEncoder.encode(message, "UTF-8").replace("+", "%20")
         return "https://api.whatsapp.com/send?phone=$waDigits&text=$encodedText"
     }
 

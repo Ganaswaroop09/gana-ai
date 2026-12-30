@@ -12,6 +12,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -480,6 +481,56 @@ fun HomeScreen(
                             checkedTrackColor = HelmetBlue,
                         ),
                     )
+                }
+            }
+
+            // Entry point for Ask About Screen. The dashboard screen and its route already
+            // existed, but nothing in the app ever navigated to it, so the feature could only
+            // be reached from the floating Pipo menu.
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SurfaceWhite.copy(alpha = 0.9f),
+                border = BorderStroke(width = 1.dp, color = SoftDivider),
+                shadowElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .clickable(onClick = onOpenAskAboutScreen),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFF1F6FA)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ScreenshotMonitor,
+                            contentDescription = null,
+                            tint = HelmetBlue,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Ask About Screen",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                color = InkNavy,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                        Text(
+                            text = "Ask Pipo about what is on your screen",
+                            style = MaterialTheme.typography.labelSmall.copy(color = SlateMuted),
+                        )
+                    }
                 }
             }
 

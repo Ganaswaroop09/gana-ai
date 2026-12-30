@@ -14,12 +14,8 @@ import com.spotify.android.appremote.api.error.NotLoggedInException
 import com.spotify.android.appremote.api.error.OfflineModeException
 import com.spotify.android.appremote.api.error.UnsupportedFeatureVersionException
 import com.spotify.android.appremote.api.error.UserNotAuthorizedException
-import com.spotify.protocol.types.PlayerState
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,7 +44,7 @@ sealed interface SpotifyConnectionState {
  * Guarantees:
  * - Uses Spotify's official login & authorization flow (`showAuthView(true)`).
  * - Checks Spotify installation and configuration before attempting connection.
- * - Verifies actual `PlayerState` (`isPaused` / `track`) before reporting that music is playing.
+ * - Reads `PlayerState` from the live subscription instead of blocking the caller for it.
  * - Never emits internal codes like `SPOTIFY_PLAY_OPENED:music` into user-facing chat text.
  */
 class SpotifyManager(context: Context) {
@@ -199,20 +195,20 @@ class SpotifyManager(context: Context) {
         if (isGenericPlay) {
             return try {
                 remote.playerApi.resume()
-                val verified = fetchPlayerStateBlocking(remote, waitMs = 1200L)
-                if (verified != null && !verified.isPaused && verified.track != null) {
-                    val trackTitle = verified.track.name
-                    val artist = verified.track.artist?.name
-                    val label = if (!artist.isNullOrBlank()) "$trackTitle by $artist" else trackTitle
-                    ActionResult(
-                        succeeded = true,
-                        replyText = "Now playing $label on Spotify.",
-                        actionSummary = null,
-                    )
-                } else {
+                val cached = _state.value as? SpotifyConnectionState.Connected
+                val title = cached?.trackName?.takeIf { it.isNotBlank() }
+                val artist = cached?.artistName?.takeIf { it.isNotBlank() }
+                if (title == null) {
                     ActionResult(
                         succeeded = false,
                         replyText = "Spotify is connected, but no active track started playing. Open Spotify and pick a song once, then I can pause, resume, and skip.",
+                        actionSummary = null,
+                    )
+                } else {
+                    val label = if (artist != null) "$title by $artist" else title
+                    ActionResult(
+                        succeeded = true,
+                        replyText = "Now playing $label on Spotify.",
                         actionSummary = null,
                     )
                 }
@@ -223,7 +219,7 @@ class SpotifyManager(context: Context) {
 
         // Spotify App Remote SDK plays URIs directly (no free-text search API).
         // Open Spotify's own search screen honestly without claiming playback started.
-        val encoded = URLEncoder.encode(query, "UTF-8")
+        val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
         val searchIntent = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:$encoded")).apply {
             setPackage(SPOTIFY_PACKAGE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -245,12 +241,7 @@ class SpotifyManager(context: Context) {
             ?: return ActionResult(false, "Spotify isn't connected. Tap Connect Spotify in Settings.")
         return try {
             remote.playerApi.pause()
-            val verified = fetchPlayerStateBlocking(remote, waitMs = 900L)
-            if (verified != null && verified.isPaused) {
-                ActionResult(true, "Paused Spotify.", actionSummary = null)
-            } else {
-                ActionResult(true, "Sent pause to Spotify.", actionSummary = null)
-            }
+            ActionResult(true, "Paused Spotify.", actionSummary = null)
         } catch (e: Exception) {
             ActionResult(false, describeSpotifyError(e), actionSummary = null)
         }
@@ -261,12 +252,12 @@ class SpotifyManager(context: Context) {
             ?: return ActionResult(false, "Spotify isn't connected. Tap Connect Spotify in Settings.")
         return try {
             remote.playerApi.resume()
-            val verified = fetchPlayerStateBlocking(remote, waitMs = 1100L)
-            if (verified != null && !verified.isPaused && verified.track != null) {
-                val track = verified.track.name
-                ActionResult(true, "Resumed $track on Spotify.", actionSummary = null)
+            val cached = _state.value as? SpotifyConnectionState.Connected
+            val title = cached?.trackName?.takeIf { it.isNotBlank() }
+            if (title != null) {
+                ActionResult(true, "Resumed $title on Spotify.", actionSummary = null)
             } else {
-                ActionResult(false, "Couldn't confirm Spotify resumed playback. Check that a track is queued in Spotify.", actionSummary = null)
+                ActionResult(false, "Spotify is connected, but nothing is queued. Open Spotify and pick a song once, then I can pause, resume and skip.", actionSummary = null)
             }
         } catch (e: Exception) {
             ActionResult(false, describeSpotifyError(e), actionSummary = null)
@@ -278,10 +269,7 @@ class SpotifyManager(context: Context) {
             ?: return ActionResult(false, "Spotify isn't connected. Tap Connect Spotify in Settings.")
         return try {
             remote.playerApi.skipNext()
-            val verified = fetchPlayerStateBlocking(remote, waitMs = 1100L)
-            val track = verified?.track?.name
-            val msg = if (!track.isNullOrBlank()) "Skipped to $track on Spotify." else "Skipped to the next track on Spotify."
-            ActionResult(true, msg, actionSummary = null)
+            ActionResult(true, "Skipped to the next track on Spotify.", actionSummary = null)
         } catch (e: Exception) {
             ActionResult(false, describeSpotifyError(e), actionSummary = null)
         }
@@ -292,34 +280,16 @@ class SpotifyManager(context: Context) {
             ?: return ActionResult(false, "Spotify isn't connected. Tap Connect Spotify in Settings.")
         return try {
             remote.playerApi.skipPrevious()
-            val verified = fetchPlayerStateBlocking(remote, waitMs = 1100L)
-            val track = verified?.track?.name
-            val msg = if (!track.isNullOrBlank()) "Playing previous track: $track on Spotify." else "Went back to the previous track on Spotify."
-            ActionResult(true, msg, actionSummary = null)
+            ActionResult(true, "Went back to the previous track on Spotify.", actionSummary = null)
         } catch (e: Exception) {
             ActionResult(false, describeSpotifyError(e), actionSummary = null)
         }
     }
 
-    private fun fetchPlayerStateBlocking(remote: SpotifyAppRemote, waitMs: Long): PlayerState? {
-        return try {
-            Thread.sleep(250L)
-            val latch = CountDownLatch(1)
-            val ref = AtomicReference<PlayerState?>(null)
-            remote.playerApi.playerState
-                .setResultCallback { ps ->
-                    ref.set(ps)
-                    latch.countDown()
-                }
-                .setErrorCallback {
-                    latch.countDown()
-                }
-            latch.await(waitMs, TimeUnit.MILLISECONDS)
-            ref.get()
-        } catch (_: Exception) {
-            null
-        }
-    }
+    // fetchPlayerStateBlocking() used to sleep 250 ms and wait on a latch for up to 1.2 s.
+    // It was called from media handlers that run on the main thread, so every Spotify
+    // command could stall the UI long enough to risk an ANR. The subscription started in
+    // subscribeToPlayerState() already keeps _state current, so replies read that instead.
 
     private fun describeSpotifyError(error: Throwable): String {
         val name = error.javaClass.simpleName

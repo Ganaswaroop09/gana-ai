@@ -240,7 +240,26 @@ private fun GanaDashboardApp(
         }
     }
 
+    // Tracks the account whose chats are currently cached, so signing out can wipe the cache
+    // without wiping it again on every cold start.
+    var cachedOwnerUid by remember { mutableStateOf(currentUser?.uid) }
+
     LaunchedEffect(currentUser?.uid) {
+        val uid = currentUser?.uid
+        // Scope every local chat read and write to the signed-in account.
+        app.chatRepository.setOwnerUid(uid)
+        if (cachedOwnerUid != null && uid == null) {
+            // Signed out: drop the previous account's local history so the next person to use
+            // this phone cannot open it. The cloud copy is untouched. Queued writes were
+            // flushed before sign-out; if that did not finish, say so rather than pretend.
+            val flushed = app.chatRepository.purgeLocalCache()
+            if (!flushed) {
+                snackbarHostState.showSnackbar(
+                    "Signed out. Some recent messages may not have finished syncing.",
+                )
+            }
+        }
+        cachedOwnerUid = uid
         if (currentUser != null) {
             app.chatRepository.restoreFromCloud()
             app.firestoreSync.fetchVoiceSettings().onSuccess { cloud ->
@@ -330,6 +349,11 @@ private fun GanaDashboardApp(
                     chatRepository = app.chatRepository,
                     assistantEngine = app.assistantEngine,
                     onConversationChanged = { activeConversationId = it },
+                    onOpenAskAboutScreen = {
+                        navController.navigate(MainActivity.ROUTE_ASK_SCREEN) {
+                            launchSingleTop = true
+                        }
+                    },
                     onSetVoiceMuted = { muted ->
                         scope.launch {
                             app.preferencesRepository.setVoiceMuted(muted)
@@ -373,9 +397,18 @@ private fun GanaDashboardApp(
                     },
                     onClearAll = {
                         scope.launch {
-                            activeConversationId = null
-                            viewingConversationId = null
-                            app.chatRepository.clearAll()
+                            // Clear in the cloud first: if that fails nothing local is deleted and
+                            // the user is told, instead of history reappearing on the next launch.
+                            val cleared = app.chatRepository.clearAll()
+                            if (cleared.isSuccess) {
+                                activeConversationId = null
+                                viewingConversationId = null
+                                snackbarHostState.showSnackbar("History cleared")
+                            } else {
+                                snackbarHostState.showSnackbar(
+                                    "Couldn't clear cloud history. Check your connection and try again.",
+                                )
+                            }
                         }
                     },
                 )
@@ -520,6 +553,7 @@ private fun GanaDashboardApp(
                     onOpenWelcome = {
                         navController.navigate(MainActivity.ROUTE_WELCOME) { launchSingleTop = true }
                     },
+                    onBeforeSignOut = { app.chatRepository.flushPendingSyncs() },
                     onSignedOut = {
                         activeConversationId = null
                         viewingConversationId = null

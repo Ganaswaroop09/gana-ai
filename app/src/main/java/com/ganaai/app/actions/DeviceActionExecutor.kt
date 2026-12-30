@@ -85,7 +85,15 @@ class DeviceActionExecutor(private val context: Context) {
      * Executes strictly allowlisted [AiAction] entries sequentially.
      * Any action flagged with [AiAction.requiresConfirmation] pauses and asks the user first.
      */
-    fun executeAiActions(actions: List<AiAction>, defaultReply: String): ActionResult {
+    /**
+     * Runs the model's actions. [skipConfirmation] is used by the overlay when the user has
+     * just answered the confirmation prompt, so the same action does not ask again.
+     */
+    fun executeAiActions(
+        actions: List<AiAction>,
+        defaultReply: String,
+        skipConfirmation: Boolean = false,
+    ): ActionResult {
         val executable = actions.filter {
             it.type != AiActionType.ANSWER_QUESTION &&
                 it.type != AiActionType.CLARIFY &&
@@ -103,7 +111,7 @@ class DeviceActionExecutor(private val context: Context) {
         }
 
         // Check for any action requiring confirmation before running side effects
-        val needsConfirm = executable.firstOrNull { it.requiresConfirmation }
+        val needsConfirm = if (skipConfirmation) null else executable.firstOrNull { it.requiresConfirmation }
         if (needsConfirm != null) {
             return ActionResult(
                 succeeded = false,
@@ -264,7 +272,7 @@ class DeviceActionExecutor(private val context: Context) {
                 replyText = "YouTube isn't installed on this phone.",
             )
         }
-        val encoded = URLEncoder.encode(query, "UTF-8")
+        val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
         val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded"))
             .setPackage(ytPackage)
         Log.d("GanaActionRouter", "YOUTUBE_SEARCH query='$query' -> $ytPackage")
@@ -291,7 +299,7 @@ class DeviceActionExecutor(private val context: Context) {
                 replyText = "YouTube isn't installed on this phone.",
             )
         }
-        val encoded = URLEncoder.encode(query, "UTF-8")
+        val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
         val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded"))
             .setPackage(ytPackage)
         Log.d("GanaActionRouter", "YOUTUBE_PLAY query='$query' -> $ytPackage")
@@ -319,7 +327,7 @@ class DeviceActionExecutor(private val context: Context) {
                 replyText = "Spotify isn't installed on this phone.",
             )
         }
-        val encoded = URLEncoder.encode(query, "UTF-8")
+        val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
         val spotifyIntent = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:$encoded"))
             .setPackage(spotifyPackage)
         Log.d("GanaActionRouter", "SPOTIFY_SEARCH query='$query' -> $spotifyPackage")
@@ -378,7 +386,7 @@ class DeviceActionExecutor(private val context: Context) {
         if (query.isBlank()) {
             return ActionResult(false, "What would you like me to search on Google?")
         }
-        val encoded = URLEncoder.encode(query, "UTF-8")
+        val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
         val browserIntent = Intent(
             Intent.ACTION_VIEW,
             Uri.parse("https://www.google.com/search?q=$encoded"),
@@ -557,7 +565,9 @@ class DeviceActionExecutor(private val context: Context) {
                             context.startActivity(homeIntent)
                             ActionResult(
                                 succeeded = true,
-                                replyText = "${targetApp.label} closed.",
+                                // Android does not let one app force-stop another, and pressing Home
+                                // only backgrounds it. Say what actually happened.
+                                replyText = "Sent ${targetApp.label} to the background. Android doesn't let an app force-close another one.",
                                 shouldScheduleFollowUp = false,
                             )
                         } catch (_: Exception) {
