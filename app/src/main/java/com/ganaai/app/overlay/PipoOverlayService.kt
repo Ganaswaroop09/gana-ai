@@ -897,8 +897,7 @@ class PipoOverlayService : Service() {
         if (!gameMonitor.hasUsageAccess()) return
         gameWatchJob = serviceScope.launch {
             while (pipoState == PipoState.LISTENING) {
-                // 3 s is enough to notice a game opening without polling UsageStats every 1.2 s.
-                delay(GAME_WATCH_INTERVAL_MS)
+                delay(1200L)
                 if (gameMonitor.isGameInForeground()) {
                     dismissAndStop()
                     break
@@ -1315,7 +1314,6 @@ class PipoOverlayService : Service() {
         private const val NOTIFICATION_ID = 3001
         private const val REQUEST_CODE_DISMISS = 3002
         private const val RESTART_SETTLE_DELAY_MS = 280L
-        private const val GAME_WATCH_INTERVAL_MS = 3000L
         private const val MAX_CONSECUTIVE_RECOGNITION_FAILURES = 6
         private const val POST_TTS_SETTLE_DELAY_MS = 380L
 
