@@ -349,11 +349,6 @@ private fun GanaDashboardApp(
                     chatRepository = app.chatRepository,
                     assistantEngine = app.assistantEngine,
                     onConversationChanged = { activeConversationId = it },
-                    onOpenAskAboutScreen = {
-                        navController.navigate(MainActivity.ROUTE_ASK_SCREEN) {
-                            launchSingleTop = true
-                        }
-                    },
                     onSetVoiceMuted = { muted ->
                         scope.launch {
                             app.preferencesRepository.setVoiceMuted(muted)
