@@ -1,0 +1,30 @@
+# Local configuration & secrets (never commit to Git)
+local.properties
+keystore.properties
+google-services.json
+app/google-services.json
+
+# Keystores & signing files
+*.jks
+*.keystore
+
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+build/
+app/build/
+
+# IDE files
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Build outputs
+*.apk
+*.aab
+
+# OS files
+.DS_Store
+Thumbs.db

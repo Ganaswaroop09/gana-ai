@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.GanaAI" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/gana_sky_top</item>
+    </style>
+
+    <!-- Invisible trampoline theme used by PipoLaunchActivity for Android 14+ safe tile launch -->
+    <style name="Theme.GanaAI.Transparent" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+</resources>

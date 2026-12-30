@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gana AI</string>
+    <string name="tap_to_talk">Tap to talk</string>
+    <string name="listening_preview">Listening… tap to stop</string>
+    <string name="thinking_preview">Thinking…</string>
+    <string name="speaking_preview">Speaking…</string>
+    <string name="demo_reply">Demo reply</string>
+    <string name="stop_demo">Stop demo</string>
+    <string name="demo_spoken_line">Hi there! I\'m Pipo, your Gana AI buddy. I\'ll be ready to chat soon!</string>
+    <string name="settings_content_description">Settings</string>
+    <string name="pipo_content_description">Animated Pipo the duck assistant mascot</string>
+    <string name="mic_content_description">Microphone button</string>
+    <string name="tile_label_pipo">Pipo</string>
+    <string name="tile_subtitle_ready">Activate Gana AI</string>
+    <string name="tile_subtitle_permission">Needs overlay access</string>
+    <string name="tile_subtitle_active">Floating</string>
+    <string name="overlay_channel_name">Floating Pipo</string>
+    <string name="overlay_channel_description">Shown only while Pipo is floating on screen.</string>
+    <string name="overlay_notification_title">Pipo is active</string>
+    <string name="overlay_notification_text">Tap Pipo to talk, long-press for menu, or tap Dismiss.</string>
+    <string name="overlay_action_dismiss">Dismiss</string>
+    <string name="menu_voice_assistant">Voice Assistant</string>
+    <string name="menu_ask_about_screen">Ask About Screen</string>
+    <string name="menu_cancel">Cancel</string>
+    <string name="menu_dismiss_pipo">Dismiss Pipo</string>
+    <string name="coming_later_stage">Coming in a later stage</string>
+    <string name="voice_listening_prompt">Listening… say a command</string>
+    <string name="voice_follow_up_question">Can I help you with anything else?</string>
+    <string name="voice_clarify_prompt">Which app should I open?</string>
+    <string name="voice_mic_permission_needed">Allow Microphone permission to talk to Pipo.</string>
+    <string name="voice_paused_game">Voice paused while a game is open.</string>
+</resources>
