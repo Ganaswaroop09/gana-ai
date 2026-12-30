@@ -406,6 +406,18 @@ class DeviceActionExecutor(private val context: Context) {
      * Performs a search strictly inside the currently open foreground app.
      * Never silently redirects to Google when the active app is unknown or unsupported.
      */
+    /**
+     * Runs an in-app search only when the active app actually has a search route.
+     * Returns null when it does not, so the caller can fall back to a web search.
+     */
+    fun searchInActiveAppOrNull(rawQuery: String, targetPackage: String?): ActionResult? {
+        val query = rawQuery.trim()
+        val pkg = targetPackage?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        if (query.isBlank()) return null
+        if (InAppSearchRouter.buildPlan(pkg, resolveAppLabel(pkg), query) == null) return null
+        return searchInActiveApp(query, pkg)
+    }
+
     private fun searchInActiveApp(rawQuery: String, targetPackage: String?): ActionResult {
         val query = rawQuery.trim()
         if (query.isBlank()) {

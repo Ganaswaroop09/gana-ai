@@ -347,6 +347,10 @@ class PipoOverlayService : Service() {
             }
         }
 
+        // Tapping the bubble is a UI gesture, not a confirmation: suppress the platform's
+        // click sound so Pipo stays silent when the microphone is off.
+        view.soundEffectsEnabled = false
+
         if (!Settings.canDrawOverlays(this)) {
             // Overlay permission can be revoked while the service starts. Adding the view
             // then throws BadTokenException, so check again right before the add.
@@ -443,14 +447,18 @@ class PipoOverlayService : Service() {
         listenLaunchJob = null
         pendingClarificationCandidates = savedCandidates
 
+        // Was this a fresh activation from standby, or a continuation of a running session?
+        val wasStandby = isStandby
+
         // Exit standby so listening state is active
         isStandby = false
         isMicOn = true
         startForegroundWithType(buildNotification(), includeMic = true)
         pipoState = PipoState.LISTENING
 
-        // Show "Listening… say a command" ONLY on initial manual activation, not after every command.
-        if (decision.showInitialPrompt) {
+        // Show "Listening… say a command" only when the session actually starts from standby.
+        // While continuous listening is running, later commands go straight to recognition.
+        if (decision.showInitialPrompt && wasStandby) {
             setStatusBubble(getString(R.string.voice_listening_prompt))
         } else if (savedCandidates.isNotEmpty()) {
             setStatusBubble(getString(R.string.voice_clarify_prompt))
@@ -688,6 +696,19 @@ class PipoOverlayService : Service() {
                     initialMessage = waAction.query.takeIf { it.isNotBlank() },
                 )
                 return@launch
+            }
+
+            // "Search X" said while an app that supports search is open stays in that app,
+            // instead of the model's WEB_SEARCH opening Google.
+            val webSearchAction = aiResponse.actions.firstOrNull {
+                it.type == com.ganaai.app.ai.AiActionType.WEB_SEARCH
+            }
+            if (webSearchAction != null) {
+                val inApp = actionExecutor.searchInActiveAppOrNull(webSearchAction.query, activePackage)
+                if (inApp != null) {
+                    executeResult(spokenText, inApp, existingConvId = convId)
+                    return@launch
+                }
             }
 
             val result = actionExecutor.executeAiActions(aiResponse.actions, aiResponse.displayText)
