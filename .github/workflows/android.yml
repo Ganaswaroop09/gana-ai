@@ -149,31 +149,34 @@ jobs:
 
       # Read the signer back out of the built APKs so a wrong or missing key cannot pass quietly.
       # The expected SHA-1 is the certificate of the release keystore that is registered with
-      # Firebase; it is a public fingerprint, not a secret.
+      # Firebase; it is a public fingerprint, not a secret. The summary lines come first so a
+      # truncated log still shows the numbers that matter.
       - name: Report and verify APK signing certificates
         run: |
           EXPECTED_SHA1="03:C2:98:D3:62:4F:F2:AA:0A:5E:8F:24:38:E6:76:A1:80:2A:8C:6A"
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
           APKSIGNER="$BT/apksigner"
-          echo "apksigner: $APKSIGNER"
-          "$APKSIGNER" version || true
+          echo "apksigner: $APKSIGNER (version $("$APKSIGNER" version 2>/dev/null))"
           FAIL=0
           for APK in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
             [ -f "$APK" ] || continue
-            echo "===== $APK"
-            echo "bytes: $(wc -c < "$APK")"
-            echo "sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
-            CERTS="$("$APKSIGNER" verify --print-certs "$APK" 2>&1; keytool -printcert -jarfile "$APK" 2>&1)"
-            echo "--- certificate output ---"
-            echo "$CERTS"
-            echo "--- v1 signature files in the APK ---"
-            unzip -l "$APK" | grep -E 'META-INF/.*(RSA|DSA|EC|SF)$' || echo "none (v2/v3 only)"
+            CERTS="$("$APKSIGNER" verify --print-certs "$APK" 2>&1)"
+            CERT_SHA1="$(echo "$CERTS" | grep -i 'certificate SHA-1 digest' | head -1 | sed 's/.*digest: *//')"
+            CERT_SHA256="$(echo "$CERTS" | grep -i 'certificate SHA-256 digest' | head -1 | sed 's/.*digest: *//')"
+            CERT_DN="$(echo "$CERTS" | grep -i 'certificate DN' | head -1 | sed 's/.*certificate DN: *//')"
+            echo "APK: $APK"
+            echo "  bytes: $(wc -c < "$APK")"
+            echo "  sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
+            echo "  signer-dn: $CERT_DN"
+            echo "  signer-sha1: $CERT_SHA1"
+            echo "  signer-sha256: $CERT_SHA256"
             if [ -f keystore.properties ]; then
-              if echo "$CERTS" | grep -qiE '03:c2:98:d3|03C298D3624FF2AA0A5E8F2438E676A1802A8C6A'; then
-                echo "OK: signed with the release keystore"
+              NORM="$(echo "$CERT_SHA1" | tr -d ':' | tr 'a-f' 'A-F')"
+              if [ "$NORM" = "$EXPECTED_SHA1" ]; then
+                echo "  signing: OK, this is the release keystore registered with Firebase"
               else
-                echo "::error::$APK is not signed with the release keystore (expected $EXPECTED_SHA1)"
+                echo "::error::$APK is not signed with the release keystore (signer '${CERT_SHA1:-none}', expected $EXPECTED_SHA1)"
                 FAIL=1
               fi
             fi
