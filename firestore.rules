@@ -21,22 +21,34 @@ service cloud.firestore {
       allow read, create, update, delete: if isOwner(userId);
 
       // Conversations: users/{userId}/conversations/{conversationId}
+      // Only the three fields the app writes are accepted, and the title is bounded, so a
+      // compromised client cannot stuff arbitrary data or megabytes into the user's documents.
       match /conversations/{conversationId} {
-        allow read, create, update, delete: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.keys().hasOnly(['title', 'createdAt', 'updatedAt'])
+          && request.resource.data.title is string
+          && request.resource.data.title.size() <= 200;
 
         // Messages: users/{userId}/conversations/{conversationId}/messages/{messageId}
         match /messages/{messageId} {
           allow read, delete: if isOwner(userId);
           allow create, update: if isOwner(userId)
+            && request.resource.data.keys().hasOnly(['role', 'content', 'timestamp'])
             && request.resource.data.role in ['user', 'assistant']
-            && request.resource.data.content is string;
+            && request.resource.data.content is string
+            && request.resource.data.content.size() <= 8000;
         }
       }
 
       // Voice & app settings: users/{userId}/settings/preferences
       match /settings/{settingId} {
-        allow read, create, update, delete: if isOwner(userId)
-          && settingId == 'preferences';
+        allow read, delete: if isOwner(userId) && settingId == 'preferences';
+        allow create, update: if isOwner(userId)
+          && settingId == 'preferences'
+          && request.resource.data.keys().hasOnly(
+            ['voiceEnabled', 'autoPlayVoice', 'voiceType', 'accent', 'language', 'updatedAt']
+          );
       }
     }
 

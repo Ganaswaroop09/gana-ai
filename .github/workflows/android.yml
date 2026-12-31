@@ -1,0 +1,229 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ "fix/audit-remediation" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # The ubuntu runner image already carries the Android SDK. android-actions/setup-android
+      # failed on this repo with "The process sdkmanager failed with exit code 1" while
+      # accepting licences, so the SDK is used as shipped and only missing packages are added.
+      - name: Ensure Android SDK packages
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKM="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKM" ]; then
+            SDKM="$(command -v sdkmanager)"
+          fi
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "platform-tools"
+          ls "$SDK_ROOT/platforms"
+
+      # Firebase is optional and its config never lives in the repository. When the
+      # GOOGLE_SERVICES_JSON secret is set it is written here, inside the runner only, so the
+      # google-services plugin applies and the APK carries Firebase. Without the secret the
+      # build still succeeds and produces the local-only app.
+      - name: Write Firebase config from repository secret
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "google-services.json written from secret: $(wc -c < app/google-services.json) bytes"
+            if grep -q '"package_name"' app/google-services.json; then
+              echo "config contains a package_name entry"
+            else
+              echo "::warning::google-services.json has no package_name entry"
+            fi
+          else
+            echo "GOOGLE_SERVICES_JSON secret is not set: building the local-only app without Firebase"
+          fi
+
+      # The release keystore is optional and never lives in the repository. When its secrets are
+      # set, the keystore and a keystore.properties file are written here, inside the runner only,
+      # so the Gradle signing config signs both the release and the debug APK with that one key.
+      # Without the secrets the build still succeeds: the release APK stays unsigned and the
+      # debug APK keeps the ordinary debug key.
+      - name: Write release keystore from repository secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_STORE_PASSWORD:-}" ] \
+             && [ -n "${KEYSTORE_KEY_ALIAS:-}" ] && [ -n "${KEYSTORE_KEY_PASSWORD:-}" ]; then
+            mkdir -p keystore
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore/release-keystore.jks
+            echo "release-keystore.jks written from secret: $(wc -c < keystore/release-keystore.jks) bytes"
+            {
+              echo "storeFile=keystore/release-keystore.jks"
+              echo "storePassword=$KEYSTORE_STORE_PASSWORD"
+              echo "keyAlias=$KEYSTORE_KEY_ALIAS"
+              echo "keyPassword=$KEYSTORE_KEY_PASSWORD"
+            } > keystore.properties
+            keytool -list -keystore keystore/release-keystore.jks \
+              -storepass "$KEYSTORE_STORE_PASSWORD" -alias "$KEYSTORE_KEY_ALIAS" > /dev/null
+            echo "keystore.properties written and the keystore opens with the supplied credentials"
+          else
+            echo "::notice::keystore secrets are not set: release APK stays unsigned and the debug APK uses the debug key"
+          fi
+
+      # The Gemini key is optional as well. app/build.gradle.kts reads GEMINI_API_KEY from
+      # local.properties (git-ignored) and writes it into BuildConfig, which GeminiClient and
+      # GeminiTtsClient read. The file is created here, inside the runner only.
+      - name: Write Gemini key from repository secret
+        env:
+          GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -n "${GEMINI_KEY:-}" ]; then
+            case "$GEMINI_KEY" in
+              *$'\n'*) echo "::error::GEMINI_API_KEY secret contains a newline"; exit 1 ;;
+            esac
+            touch local.properties
+            { grep -v '^GEMINI_API_KEY=' local.properties || true; printf 'GEMINI_API_KEY=%s\n' "$GEMINI_KEY"; } \
+              > local.properties.tmp
+            mv local.properties.tmp local.properties
+            echo "local.properties carries GEMINI_API_KEY (value not printed)"
+          else
+            echo "GEMINI_API_KEY secret is not set: building without the Gemini key"
+          fi
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon --stacktrace test
+
+      - name: Assemble debug APK
+        run: ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Confirm Firebase is in the build
+        run: |
+          if [ -f app/google-services.json ]; then
+            GEN=$(find app/build/generated -path '*google-services*' -name 'values.xml' | head -1)
+            if [ -n "$GEN" ]; then
+              echo "generated resources: $GEN"
+              grep -o 'name="[a-z_]*"' "$GEN" | sort -u
+            else
+              echo "::warning::no generated google-services values.xml found; relying on the APK checks"
+            fi
+            APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+            unzip -p "$APK" resources.arsc | grep -aq "google_app_id" \
+              && echo "APK resources contain google_app_id" \
+              || { echo "::error::APK resources do not contain google_app_id"; exit 1; }
+            # The manifest is binary XML and its string pool may be UTF-16, so read it with
+            # aapt2 and fall back to a raw scan only if aapt2 is missing.
+            AAPT2=$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
+            if [ -n "$AAPT2" ] && "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" 2>/dev/null | grep -q "FirebaseInitProvider"; then
+              echo "APK manifest contains FirebaseInitProvider"
+            elif unzip -p "$APK" AndroidManifest.xml | grep -aq "FirebaseInitProvider"; then
+              echo "APK manifest contains FirebaseInitProvider (raw scan)"
+            else
+              echo "::error::APK manifest has no FirebaseInitProvider"; exit 1
+            fi
+          else
+            echo "No Firebase config in this build: the APK is the local-only app"
+          fi
+
+      - name: Confirm the Gemini key is compiled in
+        run: |
+          if [ -f local.properties ] && grep -q '^GEMINI_API_KEY=..' local.properties; then
+            BC=$(find app/build/generated -name 'BuildConfig.java' | head -1)
+            if [ -z "$BC" ]; then
+              echo "::error::BuildConfig.java was not generated"
+              exit 1
+            fi
+            if grep -q 'GEMINI_API_KEY = ""' "$BC"; then
+              echo "::error::BuildConfig has an empty GEMINI_API_KEY"
+              exit 1
+            fi
+            echo "BuildConfig carries a Gemini key (value not printed)"
+          else
+            echo "No Gemini key in this build: the app shows its missing-key message"
+          fi
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      # Release build is compiled to prove R8 and the release configuration work.
+      # Without keystore.properties the APK is unsigned, so it is not installable.
+      - name: Assemble release APK
+        run: ./gradlew --no-daemon --stacktrace assembleRelease
+
+
+      # Read the signer back out of the built APKs so a wrong or missing key cannot pass quietly.
+      # The expected SHA-1 is the certificate of the release keystore that is registered with
+      # Firebase; it is a public fingerprint, not a secret. The summary lines come first so a
+      # truncated log still shows the numbers that matter.
+      - name: Report and verify APK signing certificates
+        run: |
+          EXPECTED_SHA1="03:C2:98:D3:62:4F:F2:AA:0A:5E:8F:24:38:E6:76:A1:80:2A:8C:6A"
+          EXPECTED_NORM="$(echo "$EXPECTED_SHA1" | tr -d ':' | tr 'a-f' 'A-F')"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
+          APKSIGNER="$BT/apksigner"
+          echo "apksigner: $APKSIGNER (version $("$APKSIGNER" version 2>/dev/null))"
+          FAIL=0
+          for APK in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+            [ -f "$APK" ] || continue
+            CERTS="$("$APKSIGNER" verify --print-certs "$APK" 2>&1)"
+            CERT_SHA1="$(echo "$CERTS" | grep -i 'certificate SHA-1 digest' | head -1 | sed 's/.*digest: *//')"
+            CERT_SHA256="$(echo "$CERTS" | grep -i 'certificate SHA-256 digest' | head -1 | sed 's/.*digest: *//')"
+            CERT_DN="$(echo "$CERTS" | grep -i 'certificate DN' | head -1 | sed 's/.*certificate DN: *//')"
+            echo "APK: $APK"
+            echo "  bytes: $(wc -c < "$APK")"
+            echo "  sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
+            echo "  signer-dn: $CERT_DN"
+            echo "  signer-sha1: $CERT_SHA1"
+            echo "  signer-sha256: $CERT_SHA256"
+            if [ -f keystore.properties ]; then
+              NORM="$(echo "$CERT_SHA1" | tr -d ':' | tr 'a-f' 'A-F')"
+              if [ "$NORM" = "$EXPECTED_NORM" ]; then
+                echo "  signing: OK, this is the release keystore registered with Firebase"
+              else
+                echo "::error::$APK is not signed with the release keystore (signer '${NORM:-none}', expected $EXPECTED_NORM)"
+                FAIL=1
+              fi
+            fi
+          done
+          exit $FAIL
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

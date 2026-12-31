@@ -90,7 +90,8 @@ class GeminiTtsClient(
         apiKey: String,
         requestBody: String,
     ): GeminiTtsResult {
-        val endpoint = "$BASE_URL/$targetModel:generateContent?key=$apiKey"
+        // Header auth, not ?key=, so the key never appears in a URL.
+        val endpoint = "$BASE_URL/$targetModel:generateContent"
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -100,6 +101,7 @@ class GeminiTtsClient(
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("x-goog-api-key", apiKey)
             }
 
             OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->

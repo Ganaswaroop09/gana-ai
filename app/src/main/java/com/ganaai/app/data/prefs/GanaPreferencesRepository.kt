@@ -5,9 +5,12 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
 private val Context.ganaPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -30,7 +33,13 @@ class GanaPreferencesRepository(private val context: Context) {
         val SCREEN_USE_SCREENSHOT = booleanPreferencesKey("screen_use_screenshot")
     }
 
-    val preferences: Flow<GanaPreferences> = context.ganaPreferencesDataStore.data.map { prefs ->
+    val preferences: Flow<GanaPreferences> = context.ganaPreferencesDataStore.data
+        .catch { error ->
+            // A corrupted or unreadable preferences file used to crash the overlay service,
+            // which collects this flow in a SupervisorJob scope. Fall back to defaults instead.
+            if (error is IOException) emit(emptyPreferences()) else throw error
+        }
+        .map { prefs ->
         GanaPreferences(
             voiceMuted = prefs[Keys.VOICE_MUTED] ?: false,
             autoPlayVoice = prefs[Keys.AUTO_PLAY_VOICE] ?: true,

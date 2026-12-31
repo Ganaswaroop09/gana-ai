@@ -283,7 +283,8 @@ fun AskAboutScreen(
                 val shape = if (selectionMode == SelectionMode.CIRCLE) "circled" else "selected"
                 append("[Focus strictly on the $shape region cropped in this image.] ")
             }
-            if (useOnScreenTextFocus) {
+            // Only meaningful when a screenshot is actually being sent.
+            if (useOnScreenTextFocus && shouldSendImage) {
                 append("[Read and explain any relevant visible text accurately.] ")
             }
             append(cleanQuestion)

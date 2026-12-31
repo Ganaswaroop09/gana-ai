@@ -10,13 +10,12 @@ Follow these steps in the **Firebase Console** (https://console.firebase.google.
 1. Click the **Android** icon.
 2. **Android package name:** `com.ganaai.app` *(must match `applicationId` exactly)*.
 3. **App nickname:** `Gana AI`.
-4. **SHA-1 fingerprint** (needed for Google Sign-In; add both debug and release keys):
-   - Release cert SHA-1 (existing `gana-release.jks`): `7C:27:A6:0B:6C:58:DE:5A:C2:9F:58:CC:A3:3A:8F:1E:49:39:F4:17`
-   - Debug cert SHA-1: run `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android`
-5. Download **`google-services.json`** and place it at:
+4. **SHA-1 fingerprint** (needed for Google Sign-In). Read it from the keystore you actually sign with, and keep it out of this file:
+   ```bash
+   keytool -list -v -keystore <your-keystore>.jks -alias <your-alias>
+   # debug key: ~/.android/debug.keystore, alias androiddebugkey, storepass android
    ```
-   /home/antigravity/GanaAI/app/google-services.json
-   ```
+5. Download **`google-services.json`** and place it at `app/google-services.json` in this repository.
    *(Already ignored in `.gitignore` — never commit it to Git.)*
 
 ## 3. Enable Firebase Authentication
@@ -28,7 +27,7 @@ Follow these steps in the **Firebase Console** (https://console.firebase.google.
 1. Go to **Build → Firestore Database → Create database**.
 2. Start in **production mode** (locked by default).
 3. Choose the region closest to you (e.g., `asia-south1` / Mumbai for India).
-4. Paste the contents of `/home/antigravity/GanaAI/firestore.rules` into the **Rules** tab and click **Publish**.
+4. Paste the contents of `firestore.rules` from this repository into the **Rules** tab and click **Publish**.
 
 ## 5. Planned Firestore Data Structure
 ```

@@ -32,7 +32,7 @@ object InAppSearchRouter {
 
         val lowerPkg = packageName.lowercase(Locale.ROOT)
         val lowerLabel = appLabel.lowercase(Locale.ROOT)
-        val encoded = URLEncoder.encode(query, "UTF-8")
+        val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
 
         return when {
             // YouTube (official app or compatible YouTube variant)

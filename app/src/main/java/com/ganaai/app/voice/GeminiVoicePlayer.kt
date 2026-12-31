@@ -119,10 +119,30 @@ class GeminiVoicePlayer(
         scope.cancel()
     }
 
+    /**
+     * Keeps the spoken-audio cache bounded. Every reply used to write a new wav file into
+     * cacheDir and nothing ever deleted one, so the cache grew for the life of the install.
+     */
+    private fun pruneCache(maxFiles: Int = MAX_CACHE_FILES, maxAgeMs: Long = CACHE_MAX_AGE_MS) {
+        try {
+            val now = System.currentTimeMillis()
+            cacheDir.listFiles()
+                ?.sortedByDescending { it.lastModified() }
+                ?.forEachIndexed { index, file ->
+                    if (index >= maxFiles || now - file.lastModified() > maxAgeMs) {
+                        file.delete()
+                    }
+                }
+        } catch (_: Exception) {
+            // Cache pruning must never break playback.
+        }
+    }
+
     private fun startPlay(messageId: Long, text: String) {
         activeJob?.cancel()
         releasePlayer()
 
+        pruneCache()
         val cacheFile = File(cacheDir, "tts_$messageId.wav")
         if (cacheFile.exists() && cacheFile.length() > 44L) {
             playFile(messageId, cacheFile)
@@ -207,6 +227,11 @@ class GeminiVoicePlayer(
             status = VoicePlaybackStatus.ERROR,
             errorMessage = message,
         )
+    }
+
+    private companion object {
+        const val MAX_CACHE_FILES = 12
+        const val CACHE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
     }
 
     private fun releasePlayer() {

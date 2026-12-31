@@ -2,6 +2,7 @@ package com.ganaai.app.data.firebase
 
 import com.ganaai.app.data.prefs.GanaPreferences
 import com.ganaai.app.voice.GeminiTtsClient
+import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
@@ -14,9 +15,9 @@ import kotlinx.coroutines.tasks.await
  * Cloud Firestore sync layer matching Gana AI's strict per-user schema:
  * - users/{userId}
  *     displayName, email, createdAt, preferences
- * - users/{userId}/conversations/{conversationId}
+ * - users/{userId}/conversations/{conversationId}      (conversationId is a UUID)
  *     title, createdAt, updatedAt
- * - users/{userId}/conversations/{conversationId}/messages/{messageId}
+ * - users/{userId}/conversations/{conversationId}/messages/{messageId}   (messageId is a UUID)
  *     role, content, timestamp
  * - users/{userId}/settings/preferences
  *     voiceEnabled, voiceType, accent, language
@@ -24,18 +25,26 @@ import kotlinx.coroutines.tasks.await
  * Every operation validates an active authenticated user before accessing Firestore.
  * Room remains the fast local offline cache so the app never breaks offline.
  */
-class FirestoreSyncRepository(
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
-) {
-    private fun requireUid(): String? = auth.currentUser?.uid
+class FirestoreSyncRepository(context: Context) {
+    /** Null in builds without app/google-services.json, so construction never throws. */
+    private val auth: FirebaseAuth? by lazy { FirebaseAvailability.authOrNull(context) }
+    private val firestore: FirebaseFirestore by lazy { FirebaseFirestore.getInstance() }
+
+    private fun requireUid(): String? = auth?.currentUser?.uid
+
+    private companion object {
+        const val BATCH_LIMIT = 400
+        const val MAX_CLEAR_CONVERSATIONS = 200
+        const val MAX_CLEAR_MESSAGES_PER_CONVERSATION = 500
+    }
 
     suspend fun syncUserProfile(
-        user: FirebaseUser? = auth.currentUser,
+        user: FirebaseUser? = null,
         displayNameOverride: String? = null,
         preferences: GanaPreferences = GanaPreferences(),
     ): Result<Unit> {
-        val activeUser = user ?: return Result.failure(IllegalStateException("Not signed in."))
+        val activeUser = user ?: auth?.currentUser
+            ?: return Result.failure(IllegalStateException("Not signed in."))
         val uid = activeUser.uid
         val data = hashMapOf(
             "displayName" to (displayNameOverride?.takeIf { it.isNotBlank() }
@@ -79,7 +88,7 @@ class FirestoreSyncRepository(
     }
 
     suspend fun syncConversation(
-        localConversationId: Long,
+        cloudConversationId: String,
         title: String,
         createdAtMs: Long? = null,
     ): Result<Unit> {
@@ -93,7 +102,7 @@ class FirestoreSyncRepository(
         }
         return runCatching {
             firestore.collection("users").document(uid)
-                .collection("conversations").document(localConversationId.toString())
+                .collection("conversations").document(cloudConversationId)
                 .set(data, SetOptions.merge())
                 .await()
             Unit
@@ -101,8 +110,8 @@ class FirestoreSyncRepository(
     }
 
     suspend fun syncMessage(
-        localConversationId: Long,
-        localMessageId: Long,
+        cloudConversationId: String,
+        messageCloudId: String,
         role: String,
         content: String,
     ): Result<Unit> {
@@ -115,8 +124,8 @@ class FirestoreSyncRepository(
         )
         return runCatching {
             val convRef = firestore.collection("users").document(uid)
-                .collection("conversations").document(localConversationId.toString())
-            convRef.collection("messages").document(localMessageId.toString())
+                .collection("conversations").document(cloudConversationId)
+            convRef.collection("messages").document(messageCloudId)
                 .set(data, SetOptions.merge())
                 .await()
             convRef.set(mapOf("updatedAt" to FieldValue.serverTimestamp()), SetOptions.merge()).await()
@@ -124,15 +133,57 @@ class FirestoreSyncRepository(
         }
     }
 
-    suspend fun deleteConversation(localConversationId: Long): Result<Unit> {
+    suspend fun deleteConversation(cloudConversationId: String): Result<Unit> {
         val uid = requireUid() ?: return Result.success(Unit)
         return runCatching {
-            firestore.collection("users").document(uid)
-                .collection("conversations").document(localConversationId.toString())
-                .delete()
-                .await()
+            val convRef = firestore.collection("users").document(uid)
+                .collection("conversations").document(cloudConversationId)
+            deleteMessagesOf(convRef)
+            convRef.delete().await()
             Unit
         }
+    }
+
+    /**
+     * Deletes every conversation and message of the signed-in user.
+     *
+     * Deleting the conversation documents alone would leave the message subcollections
+     * behind as orphans, so each conversation's messages are deleted first, in batches.
+     * A failure is returned as a failure: the caller must not report a successful wipe.
+     */
+    suspend fun clearAllConversations(): Result<Unit> {
+        val uid = requireUid() ?: return Result.failure(IllegalStateException("Sign in first."))
+        return runCatching {
+            val convSnap = firestore.collection("users").document(uid)
+                .collection("conversations")
+                .limit(MAX_CLEAR_CONVERSATIONS.toLong())
+                .get()
+                .await()
+            for (convDoc in convSnap.documents) {
+                deleteMessagesOf(convDoc.reference)
+                convDoc.reference.delete().await()
+            }
+            Unit
+        }
+    }
+
+    private suspend fun deleteMessagesOf(convRef: com.google.firebase.firestore.DocumentReference) {
+        val msgSnap = convRef.collection("messages")
+            .limit(MAX_CLEAR_MESSAGES_PER_CONVERSATION.toLong())
+            .get()
+            .await()
+        var batch = firestore.batch()
+        var ops = 0
+        for (msgDoc in msgSnap.documents) {
+            batch.delete(msgDoc.reference)
+            ops++
+            if (ops >= BATCH_LIMIT) {
+                batch.commit().await()
+                batch = firestore.batch()
+                ops = 0
+            }
+        }
+        if (ops > 0) batch.commit().await()
     }
 
     suspend fun fetchConversationCount(): Result<Int> {
@@ -180,7 +231,6 @@ class FirestoreSyncRepository(
                 .await()
 
             convSnap.documents.mapNotNull { doc ->
-                val convId = doc.id.toLongOrNull() ?: return@mapNotNull null
                 val title = doc.getString("title").orEmpty().ifBlank { "New conversation" }
                 val createdAt = doc.getTimestamp("createdAt")?.toDate()?.time
                     ?: doc.getTimestamp("updatedAt")?.toDate()?.time
@@ -193,12 +243,12 @@ class FirestoreSyncRepository(
                     .await()
 
                 val messages = msgSnap.documents.mapNotNull { msgDoc ->
-                    val msgId = msgDoc.id.toLongOrNull() ?: return@mapNotNull null
                     val role = msgDoc.getString("role") ?: "assistant"
                     val content = msgDoc.getString("content") ?: return@mapNotNull null
                     val timestamp = msgDoc.getTimestamp("timestamp")?.toDate()?.time ?: updatedAt
                     CloudMessage(
-                        id = msgId,
+                        cloudId = msgDoc.id,
+                        legacyId = msgDoc.id.toLongOrNull(),
                         role = role,
                         content = content,
                         timestampMs = timestamp,
@@ -206,7 +256,8 @@ class FirestoreSyncRepository(
                 }
 
                 CloudConversation(
-                    id = convId,
+                    cloudId = doc.id,
+                    legacyId = doc.id.toLongOrNull(),
                     title = title,
                     createdAtMs = createdAt,
                     updatedAtMs = updatedAt,
@@ -226,7 +277,10 @@ data class CloudVoiceSettings(
 )
 
 data class CloudConversation(
-    val id: Long,
+    /** Firestore document id: a UUID for rows written by this build. */
+    val cloudId: String,
+    /** Numeric document id written by older builds, used once to match existing local rows. */
+    val legacyId: Long?,
     val title: String,
     val createdAtMs: Long,
     val updatedAtMs: Long,
@@ -234,7 +288,8 @@ data class CloudConversation(
 )
 
 data class CloudMessage(
-    val id: Long,
+    val cloudId: String,
+    val legacyId: Long?,
     val role: String,
     val content: String,
     val timestampMs: Long,

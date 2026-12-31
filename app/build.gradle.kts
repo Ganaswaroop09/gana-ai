@@ -5,7 +5,21 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
-    id("com.google.gms.google-services")
+}
+
+// Firebase is optional for local development. The google-services plugin hard-fails
+// the build when app/google-services.json is missing, and that file is git-ignored,
+// so a clean clone could never build. Apply the plugin only when the file is there.
+// Without it the app still compiles and runs; email/password and Google sign-in then
+// fail at runtime with the message AuthScreens already shows.
+val googleServicesConfig = rootProject.file("app/google-services.json")
+if (googleServicesConfig.exists()) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.lifecycle(
+        "google-services.json not found in app/: building without Firebase. " +
+            "Sign-in will fail at runtime until it is added.",
+    )
 }
 
 // Read GEMINI_API_KEY safely from local.properties (git-ignored).
@@ -37,14 +51,15 @@ val hasReleaseKeystore = keystoreProperties.getProperty("storeFile")?.let {
 
 android {
     namespace = "com.ganaai.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.ganaai.app"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 6
         versionName = "1.0.5"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
         buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$escapedSpotifyClientId\"")
@@ -72,15 +87,32 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Never fall back to the debug key: a release build signed with the debug
+            // certificate is not installable from Play and cannot be trusted for updates.
+            // Without keystore.properties the release APK is left unsigned instead.
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                logger.lifecycle(
+                    "keystore.properties not found: the release APK will be unsigned. " +
+                        "Add keystore.properties to sign a release build.",
+                )
+                null
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        debug {
+            // When a release keystore is present the debug APK is signed with the same key, so
+            // every APK we hand out carries the same certificate SHA-1 that is registered with
+            // Firebase. Without a keystore the ordinary debug key is used as before.
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -130,6 +162,9 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
 
+    // SQLCipher: encrypts the local chat database with a Keystore-held passphrase
+    implementation("net.zetetic:sqlcipher-android:4.6.1")
+
     // DataStore Preferences (lightweight settings persistence)
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
@@ -149,4 +184,12 @@ dependencies {
     implementation("com.google.code.gson:gson:2.10.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // Pure-JVM unit tests (no device or Android SDK required to run them).
+    testImplementation("junit:junit:4.13.2")
+
+    // Instrumented tests run on an emulator (database encryption migration).
+    androidTestImplementation("androidx.test:core-ktx:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }

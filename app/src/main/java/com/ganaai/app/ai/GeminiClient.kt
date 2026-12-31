@@ -103,7 +103,8 @@ class GeminiClient(
         apiKey: String,
         requestBody: String,
     ): AiResult {
-        val endpoint = "$BASE_URL/$targetModel:generateContent?key=$apiKey"
+        // The key travels in a header, never in the URL, so it cannot end up in logs or proxies.
+        val endpoint = "$BASE_URL/$targetModel:generateContent"
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -113,6 +114,7 @@ class GeminiClient(
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("x-goog-api-key", apiKey)
             }
 
             OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->
@@ -274,10 +276,11 @@ class GeminiClient(
 
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+        // gemini-2.5-flash-lite was removed: it was shut down on 20 Oct 2026 and returns 404
+        // for new API keys, so it could only ever burn a retry.
         val FALLBACK_MODELS = listOf(
             "gemini-3.6-flash",
             "gemini-3.8-flash",
-            "gemini-2.5-flash-lite",
         )
         private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
         private const val CONNECT_TIMEOUT_MS = 10_000
