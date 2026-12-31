@@ -90,6 +90,22 @@
             android:theme="@style/Theme.GanaAI.Transparent"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- On-demand accessibility service for real screen actions (scroll, click by text).
+             It is not a permission granted at install: the user enables it in Android
+             Settings, Accessibility, Gana AI, and can turn it off there at any time. -->
+        <service
+            android:name=".accessibility.ScreenActionService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
         <!-- Quick Settings Tile for on-demand Pipo activation -->
         <service
             android:name=".overlay.PipoTileService"

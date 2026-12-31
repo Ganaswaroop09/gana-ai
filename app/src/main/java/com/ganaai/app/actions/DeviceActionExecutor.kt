@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import com.ganaai.app.GanaApplication
+import com.ganaai.app.accessibility.ScreenActionService
 import com.ganaai.app.ai.AiAction
 import com.ganaai.app.ai.AiActionType
 import com.ganaai.app.integrations.SpotifyManager
@@ -74,6 +75,9 @@ class DeviceActionExecutor(private val context: Context) {
         is VoiceCommand.SearchSpotify -> searchSpotify(command.query)
         is VoiceCommand.PlaySpotify -> playSpotify(command.query)
         is VoiceCommand.SearchInActiveApp -> searchInActiveApp(command.query, command.targetPackage)
+        VoiceCommand.ScrollDown -> screenScroll(forward = true)
+        VoiceCommand.ScrollUp -> screenScroll(forward = false)
+        is VoiceCommand.ClickText -> screenClick(command.text)
         is VoiceCommand.Compound -> executeCompound(command.steps)
         is VoiceCommand.Unsupported -> ActionResult(
             succeeded = false,
@@ -406,6 +410,65 @@ class DeviceActionExecutor(private val context: Context) {
      * Performs a search strictly inside the currently open foreground app.
      * Never silently redirects to Google when the active app is unknown or unsupported.
      */
+    /**
+     * Scrolls the screen through the accessibility service. Without that service enabled by
+     * the user there is no way to do this, and Android gives no fallback, so say so plainly.
+     */
+    private fun screenScroll(forward: Boolean): ActionResult {
+        if (!ScreenActionService.isAvailable()) {
+            return ActionResult(
+                succeeded = false,
+                replyText = "To scroll for you I need the Gana AI accessibility service. " +
+                    "Turn it on in Settings, Accessibility, Gana AI.",
+                shouldScheduleFollowUp = false,
+            )
+        }
+        val scrolled = ScreenActionService.instance?.scroll(forward) == true
+        return if (scrolled) {
+            ActionResult(
+                succeeded = true,
+                replyText = if (forward) "Scrolled down." else "Scrolled up.",
+                actionSummary = if (forward) "SCROLL_DOWN" else "SCROLL_UP",
+            )
+        } else {
+            ActionResult(
+                succeeded = false,
+                replyText = "There's nothing scrollable on this screen right now.",
+                shouldScheduleFollowUp = false,
+            )
+        }
+    }
+
+    /** Taps the first thing on screen whose visible text matches what the user said. */
+    private fun screenClick(target: String): ActionResult {
+        val cleaned = target.trim()
+        if (cleaned.isBlank()) {
+            return ActionResult(false, "What should I tap?")
+        }
+        if (!ScreenActionService.isAvailable()) {
+            return ActionResult(
+                succeeded = false,
+                replyText = "To tap things on screen I need the Gana AI accessibility service. " +
+                    "Turn it on in Settings, Accessibility, Gana AI.",
+                shouldScheduleFollowUp = false,
+            )
+        }
+        val clicked = ScreenActionService.instance?.clickByText(cleaned) == true
+        return if (clicked) {
+            ActionResult(
+                succeeded = true,
+                replyText = "Tapped $cleaned.",
+                actionSummary = "CLICK:$cleaned",
+            )
+        } else {
+            ActionResult(
+                succeeded = false,
+                replyText = "I couldn't find \"$cleaned\" on this screen.",
+                shouldScheduleFollowUp = false,
+            )
+        }
+    }
+
     /**
      * Runs an in-app search only when the active app actually has a search route.
      * Returns null when it does not, so the caller can fall back to a web search.

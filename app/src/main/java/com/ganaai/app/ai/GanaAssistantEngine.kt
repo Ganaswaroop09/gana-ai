@@ -110,6 +110,9 @@ class GanaAssistantEngine(
                     "Searching inside the open app for ${command.query}."
             }
             is VoiceCommand.SearchWeb -> "Searching Google for ${command.query}."
+            VoiceCommand.ScrollDown -> "Scrolling down."
+            VoiceCommand.ScrollUp -> "Scrolling up."
+            is VoiceCommand.ClickText -> "Tapping ${command.text}."
             is VoiceCommand.Compound -> "Done, running your steps."
             VoiceCommand.ConfirmYes -> "Sure, I'm listening."
             VoiceCommand.ConfirmNo -> "Okay, going to standby."
@@ -137,6 +140,7 @@ class GanaAssistantEngine(
         VoiceCommand.MediaResume -> listOf(AiAction(AiActionType.MEDIA_RESUME))
         VoiceCommand.MediaNext -> listOf(AiAction(AiActionType.MEDIA_NEXT))
         VoiceCommand.MediaPrevious -> listOf(AiAction(AiActionType.MEDIA_PREVIOUS))
+        VoiceCommand.ScrollDown, VoiceCommand.ScrollUp, is VoiceCommand.ClickText -> emptyList()
         is VoiceCommand.SearchInActiveApp -> {
             if (command.targetPackage.equals("com.google.android.youtube", ignoreCase = true)) {
                 listOf(AiAction(AiActionType.YOUTUBE_SEARCH, query = command.query))

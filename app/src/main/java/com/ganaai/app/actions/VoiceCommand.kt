@@ -23,6 +23,9 @@ sealed interface VoiceCommand {
     data class SearchSpotify(val query: String) : VoiceCommand
     data class PlaySpotify(val query: String) : VoiceCommand
     data class SearchInActiveApp(val query: String, val targetPackage: String?) : VoiceCommand
+    data object ScrollDown : VoiceCommand
+    data object ScrollUp : VoiceCommand
+    data class ClickText(val text: String) : VoiceCommand
     data class Compound(val steps: List<VoiceCommand>) : VoiceCommand
     data class Unsupported(val spokenText: String) : VoiceCommand
 }
@@ -42,6 +45,27 @@ object VoiceCommandParser {
         "continue",
         "one more",
         "another",
+    )
+
+    private val SCROLL_DOWN_PHRASES = setOf(
+        "scroll down",
+        "scroll",
+        "page down",
+        "go down",
+        "move down",
+        "next page",
+    )
+
+    private val SCROLL_UP_PHRASES = setOf(
+        "scroll up",
+        "page up",
+        "go up",
+        "move up",
+        "previous page",
+    )
+
+    private val CLICK_PATTERNS = listOf(
+        Regex("^(?:click|tap|press|select|open) (?:on )?(?:the )?(.+)$"),
     )
 
     private val NO_PHRASES = setOf(
@@ -365,6 +389,17 @@ object VoiceCommandParser {
         activeAppPackage: String? = null,
         preferActiveAppSearch: Boolean = false,
     ): VoiceCommand {
+        // Screen actions, handled by the accessibility service when the user has enabled it
+        if (text in SCROLL_DOWN_PHRASES) return VoiceCommand.ScrollDown
+        if (text in SCROLL_UP_PHRASES) return VoiceCommand.ScrollUp
+        for (regex in CLICK_PATTERNS) {
+            val target = regex.matchEntire(text)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            // "open app" stays an app launch; only a plain click/tap becomes a screen action.
+            if (target.isNotBlank() && !text.startsWith("open ")) {
+                return VoiceCommand.ClickText(target)
+            }
+        }
+
         // Media transport controls
         if (text in MEDIA_PAUSE_PHRASES) return VoiceCommand.MediaPause
         if (text in MEDIA_RESUME_PHRASES) return VoiceCommand.MediaResume
