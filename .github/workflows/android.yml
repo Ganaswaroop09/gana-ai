@@ -79,14 +79,13 @@ jobs:
       - name: Confirm Firebase is in the build
         run: |
           if [ -f app/google-services.json ]; then
-            GEN="app/build/generated/res/google-services/debug/values/values.xml"
-            if [ ! -f "$GEN" ]; then
-              echo "::error::google-services plugin did not generate resources"
-              exit 1
+            GEN=$(find app/build/generated -path '*google-services*' -name 'values.xml' | head -1)
+            if [ -n "$GEN" ]; then
+              echo "generated resources: $GEN"
+              grep -o 'name="[a-z_]*"' "$GEN" | sort -u
+            else
+              echo "::warning::no generated google-services values.xml found; relying on the APK checks"
             fi
-            grep -q "google_app_id" "$GEN" || { echo "::error::generated values have no google_app_id"; exit 1; }
-            echo "google-services plugin ran; generated resources:"
-            grep -o 'name="[a-z_]*"' "$GEN" | sort -u
             APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
             unzip -p "$APK" resources.arsc | grep -aq "google_app_id" \
               && echo "APK resources contain google_app_id" \
