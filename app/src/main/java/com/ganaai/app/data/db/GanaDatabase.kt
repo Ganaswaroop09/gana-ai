@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
     entities = [ConversationEntity::class, MessageEntity::class],
@@ -33,15 +34,21 @@ abstract class GanaDatabase : RoomDatabase() {
 
         fun getInstance(context: Context): GanaDatabase {
             return instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    GanaDatabase::class.java,
-                    "gana_ai.db",
-                )
-                    .addMigrations(MIGRATION_1_2)
-                    .build()
-                    .also { instance = it }
+                instance ?: build(context.applicationContext).also { instance = it }
             }
+        }
+
+        private fun build(context: Context): GanaDatabase {
+            // The passphrase lives in the Android Keystore (see DatabaseKey). Null means the
+            // Keystore is unavailable on this device or the one-time migration could not be
+            // verified, and the database then stays unencrypted rather than becoming unreadable.
+            val passphrase = DatabaseEncryption.prepare(context)
+            val builder = Room.databaseBuilder(context, GanaDatabase::class.java, DatabaseEncryption.DB_NAME)
+                .addMigrations(MIGRATION_1_2)
+            if (passphrase != null) {
+                builder.openHelperFactory(SupportOpenHelperFactory(passphrase))
+            }
+            return builder.build()
         }
     }
 }

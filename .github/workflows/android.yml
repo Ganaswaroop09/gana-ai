@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "fix/audit-remediation" ]
+    branches: [ "fix/audit-remediation", "feat/db-encryption" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
