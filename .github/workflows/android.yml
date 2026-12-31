@@ -154,6 +154,7 @@ jobs:
       - name: Report and verify APK signing certificates
         run: |
           EXPECTED_SHA1="03:C2:98:D3:62:4F:F2:AA:0A:5E:8F:24:38:E6:76:A1:80:2A:8C:6A"
+          EXPECTED_NORM="$(echo "$EXPECTED_SHA1" | tr -d ':' | tr 'a-f' 'A-F')"
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
           APKSIGNER="$BT/apksigner"
@@ -173,10 +174,10 @@ jobs:
             echo "  signer-sha256: $CERT_SHA256"
             if [ -f keystore.properties ]; then
               NORM="$(echo "$CERT_SHA1" | tr -d ':' | tr 'a-f' 'A-F')"
-              if [ "$NORM" = "$EXPECTED_SHA1" ]; then
+              if [ "$NORM" = "$EXPECTED_NORM" ]; then
                 echo "  signing: OK, this is the release keystore registered with Firebase"
               else
-                echo "::error::$APK is not signed with the release keystore (signer '${CERT_SHA1:-none}', expected $EXPECTED_SHA1)"
+                echo "::error::$APK is not signed with the release keystore (signer '${NORM:-none}', expected $EXPECTED_NORM)"
                 FAIL=1
               fi
             fi
