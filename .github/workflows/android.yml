@@ -60,6 +60,36 @@ jobs:
             echo "GOOGLE_SERVICES_JSON secret is not set: building the local-only app without Firebase"
           fi
 
+      # The release keystore is optional and never lives in the repository. When its secrets are
+      # set, the keystore and a keystore.properties file are written here, inside the runner only,
+      # so the Gradle signing config signs both the release and the debug APK with that one key.
+      # Without the secrets the build still succeeds: the release APK stays unsigned and the
+      # debug APK keeps the ordinary debug key.
+      - name: Write release keystore from repository secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_STORE_PASSWORD:-}" ] \
+             && [ -n "${KEYSTORE_KEY_ALIAS:-}" ] && [ -n "${KEYSTORE_KEY_PASSWORD:-}" ]; then
+            mkdir -p keystore
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore/release-keystore.jks
+            echo "release-keystore.jks written from secret: $(wc -c < keystore/release-keystore.jks) bytes"
+            {
+              echo "storeFile=keystore/release-keystore.jks"
+              echo "storePassword=$KEYSTORE_STORE_PASSWORD"
+              echo "keyAlias=$KEYSTORE_KEY_ALIAS"
+              echo "keyPassword=$KEYSTORE_KEY_PASSWORD"
+            } > keystore.properties
+            keytool -list -keystore keystore/release-keystore.jks \
+              -storepass "$KEYSTORE_STORE_PASSWORD" -alias "$KEYSTORE_KEY_ALIAS" > /dev/null
+            echo "keystore.properties written and the keystore opens with the supplied credentials"
+          else
+            echo "::notice::keystore secrets are not set: release APK stays unsigned and the debug APK uses the debug key"
+          fi
+
       - name: Cache Gradle
         uses: actions/cache@v4
         with:
@@ -115,6 +145,46 @@ jobs:
       # Without keystore.properties the APK is unsigned, so it is not installable.
       - name: Assemble release APK
         run: ./gradlew --no-daemon --stacktrace assembleRelease
+
+
+      # Read the signer back out of the built APKs so a wrong or missing key cannot pass quietly.
+      # The expected SHA-1 is the certificate of the release keystore that is registered with
+      # Firebase; it is a public fingerprint, not a secret.
+      - name: Verify APK signing certificates
+        run: |
+          EXPECTED_SHA1="03C298D3624FF2AA0A5E8F2438E676A1802A8C6A"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
+          APKSIGNER="$BT/apksigner"
+          cert_sha1() {
+            "$APKSIGNER" verify --print-certs "$1" 2>/dev/null \
+              | awk -F': ' '/Signer #1 certificate SHA-1 digest/{print $2}' \
+              | tr -d ':' | tr 'a-f' 'A-F'
+          }
+          for APK in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+            [ -f "$APK" ] || continue
+            echo "== $APK"
+            echo "bytes: $(wc -c < "$APK")"
+            echo "sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
+            if "$APKSIGNER" verify "$APK" > /dev/null 2>&1; then
+              echo "signer SHA-1: $(cert_sha1 "$APK")"
+              echo "signer SHA-256: $("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest/{print $2}')"
+            else
+              echo "not signed"
+            fi
+          done
+          if [ -f keystore.properties ]; then
+            for APK in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+              [ -f "$APK" ] || continue
+              GOT="$(cert_sha1 "$APK")"
+              if [ "$GOT" = "$EXPECTED_SHA1" ]; then
+                echo "OK: $APK is signed with the release keystore"
+              else
+                echo "::error::$APK is not signed with the release keystore (signer SHA-1 '${GOT:-none}', expected $EXPECTED_SHA1)"
+                exit 1
+              fi
+            done
+          fi
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
