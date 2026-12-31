@@ -20,7 +20,8 @@ import org.junit.runner.RunWith
  * Proves the encryption migration keeps the existing chat history.
  *
  * Every test starts from a plaintext database with the schema and version the shipped app has,
- * then runs the same entry point the app runs on start ([DatabaseEncryption.prepare]).
+ * then runs the same entry point the app runs on start. The tests use their own database name so
+ * they never touch the file the running app holds open.
  */
 @RunWith(AndroidJUnit4::class)
 class DatabaseEncryptionTest {
@@ -29,15 +30,11 @@ class DatabaseEncryptionTest {
 
     @Before
     fun clean() {
-        // The application keeps one Room instance open. These tests replace the database file,
-        // so that instance has to be closed first or its next statement fails and kills the run.
-        GanaDatabase.closeInstance()
         deleteDatabaseFiles()
     }
 
     @After
     fun tearDown() {
-        GanaDatabase.closeInstance()
         deleteDatabaseFiles()
     }
 
@@ -46,49 +43,41 @@ class DatabaseEncryptionTest {
         val file = createPlaintextHistory()
         assertTrue("fixture should start as plaintext", DatabaseEncryption.isPlaintextDatabase(file))
 
-        val passphrase = DatabaseEncryption.prepare(context)
+        val passphrase = DatabaseEncryption.prepare(context, TEST_DB)
 
         assertNotNull("migration should return a passphrase", passphrase)
         assertFalse("database should no longer be plaintext", DatabaseEncryption.isPlaintextDatabase(file))
-        val counts = DatabaseEncryption.rowCounts(context, DatabaseEncryption.DB_NAME, passphrase!!)
+        val counts = DatabaseEncryption.rowCounts(context, TEST_DB, passphrase!!)
         assertEquals("conversations kept", 1, counts?.first)
         assertEquals("messages kept", 2, counts?.second)
-
-        val leftovers = databaseDirectory().listFiles()
-            ?.filter { it.name.contains(".migration-source") || it.name.contains(".encrypted-staging") }
-            .orEmpty()
-        assertTrue("working files must be cleaned up: $leftovers", leftovers.isEmpty())
+        assertTrue("working files must be cleaned up: ${leftovers()}", leftovers().isEmpty())
     }
 
     @Test
     fun keepsTheOriginalFileWhenThePlaintextCopyCannotBeRead() {
-        // A database file whose header is valid but whose pages are not: the migration reads a
-        // copy, so the file the app is using must come out of a failed attempt byte-identical.
+        // A file that claims to be a database but is not one: the migration reads a copy, so the
+        // file the app would use must come out of a failed attempt byte-identical.
         val file = createPlaintextHistory()
         file.writeBytes("SQLite format 3\u0000".toByteArray() + ByteArray(512) { 9 })
         val before = file.readBytes()
 
-        val passphrase = DatabaseEncryption.prepare(context)
+        val passphrase = DatabaseEncryption.prepare(context, TEST_DB)
 
         assertNull("no passphrase when the copy cannot be read", passphrase)
         assertArrayEquals("original bytes must be untouched", before, file.readBytes())
-        val leftovers = databaseDirectory().listFiles()
-            ?.filter { it.name.contains(".migration-source") || it.name.contains(".encrypted-staging") }
-            .orEmpty()
-        assertTrue("working files must be cleaned up: $leftovers", leftovers.isEmpty())
+        assertTrue("working files must be cleaned up: ${leftovers()}", leftovers().isEmpty())
     }
 
     @Test
     fun encryptedDatabaseRejectsPlaintextReader() {
         createPlaintextHistory()
-        val passphrase = DatabaseEncryption.prepare(context)
+        val passphrase = DatabaseEncryption.prepare(context, TEST_DB)
         assertNotNull(passphrase)
 
-        // Probe a copy: a plaintext open of a non-database file can make Android's default
-        // error handler delete the file, and the real database has to survive this test.
-        val file = context.getDatabasePath(DatabaseEncryption.DB_NAME)
+        // Probe a copy: a plaintext open of a non-database file can make Android's default error
+        // handler delete the file, and the real database has to survive this test.
         val probe = File(databaseDirectory(), "plaintext-probe.db")
-        file.copyTo(probe, overwrite = true)
+        databaseFile().copyTo(probe, overwrite = true)
         var plaintextReadSucceeded = false
         try {
             val db = PlainSQLiteDatabase.openDatabase(
@@ -108,35 +97,17 @@ class DatabaseEncryptionTest {
     }
 
     @Test
-    fun leavesAnUnreadableDatabaseUntouched() {
-        val file = context.getDatabasePath(DatabaseEncryption.DB_NAME)
-        file.parentFile?.mkdirs()
-        // A file that claims to be a SQLite database but is not one: the migration must give up
-        // without modifying it, and the app keeps using it unencrypted.
-        file.writeBytes("SQLite format 3\u0000".toByteArray() + ByteArray(96) { 7 })
-        val before = file.readBytes()
-
-        val passphrase = DatabaseEncryption.prepare(context)
-
-        assertNull("no passphrase when the database cannot be migrated", passphrase)
-        assertArrayEquals("original bytes must be untouched", before, file.readBytes())
-    }
-
-    @Test
     fun secondStartKeepsRowsAndRetiresThePlaintextBackup() {
         createPlaintextHistory()
-        val first = DatabaseEncryption.prepare(context)
+        val first = DatabaseEncryption.prepare(context, TEST_DB)
         assertNotNull(first)
-        val backup = File(
-            context.getDatabasePath(DatabaseEncryption.DB_NAME).parentFile,
-            DatabaseEncryption.DB_NAME + ".plaintext-backup",
-        )
+        val backup = File(databaseDirectory(), TEST_DB + ".plaintext-backup")
         assertTrue("a plaintext backup is kept after the first migration", backup.exists())
 
-        val second = DatabaseEncryption.prepare(context)
+        val second = DatabaseEncryption.prepare(context, TEST_DB)
 
         assertNotNull("second start keeps the same passphrase", second)
-        val counts = DatabaseEncryption.rowCounts(context, DatabaseEncryption.DB_NAME, second!!)
+        val counts = DatabaseEncryption.rowCounts(context, TEST_DB, second!!)
         assertEquals(1, counts?.first)
         assertEquals(2, counts?.second)
         assertFalse("the plaintext backup is removed once the encrypted start verified", backup.exists())
@@ -144,14 +115,13 @@ class DatabaseEncryptionTest {
 
     @Test
     fun freshInstallCreatesAnEncryptedDatabase() {
-        val passphrase = DatabaseEncryption.prepare(context)
+        val passphrase = DatabaseEncryption.prepare(context, TEST_DB)
         assertNotNull("a fresh install gets a passphrase", passphrase)
-        val file = context.getDatabasePath(DatabaseEncryption.DB_NAME)
-        assertFalse("nothing is written before Room opens", file.exists())
+        assertFalse("nothing is written before Room opens", databaseFile().exists())
     }
 
     private fun createPlaintextHistory(): File {
-        val file = context.getDatabasePath(DatabaseEncryption.DB_NAME)
+        val file = databaseFile()
         file.parentFile?.mkdirs()
         file.delete()
         val db = PlainSQLiteDatabase.openOrCreateDatabase(file, null)
@@ -186,16 +156,22 @@ class DatabaseEncryptionTest {
         return file
     }
 
-    private fun databaseDirectory(): File = context.getDatabasePath(DatabaseEncryption.DB_NAME).parentFile!!
+    private fun databaseFile(): File = context.getDatabasePath(TEST_DB)
+
+    private fun databaseDirectory(): File = databaseFile().parentFile!!
+
+    private fun leftovers(): List<File> = databaseDirectory().listFiles()
+        ?.filter { it.name.startsWith(TEST_DB) && (it.name.contains(".migration-source") || it.name.contains(".encrypted-staging")) }
+        .orEmpty()
 
     private fun deleteDatabaseFiles() {
-        val directory = context.getDatabasePath(DatabaseEncryption.DB_NAME).parentFile ?: return
+        val directory = databaseDirectory()
         directory.listFiles()?.forEach { candidate ->
-            if (candidate.name.startsWith(DatabaseEncryption.DB_NAME)) candidate.delete()
+            if (candidate.name.startsWith(TEST_DB) || candidate.name == "plaintext-probe.db") candidate.delete()
         }
-        context.getSharedPreferences("gana_ai_db_security", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+    }
+
+    private companion object {
+        const val TEST_DB = "gana_ai_encryption_test.db"
     }
 }

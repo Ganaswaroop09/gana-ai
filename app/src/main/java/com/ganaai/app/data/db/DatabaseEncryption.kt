@@ -43,8 +43,8 @@ object DatabaseEncryption {
      * Returns the passphrase to open [DB_NAME] with, or null when the database should stay
      * unencrypted (Keystore unavailable, or the migration could not be verified).
      */
-    fun prepare(context: Context): ByteArray? {
-        val dbFile = context.getDatabasePath(DB_NAME)
+    fun prepare(context: Context, name: String = DB_NAME): ByteArray? {
+        val dbFile = context.getDatabasePath(name)
         val passphrase = DatabaseKey.passphrase(context) ?: return null
         if (!ensureNativeLibrary()) return null
         if (dbFile.exists() && !isPlaintextDatabase(dbFile)) {
@@ -118,9 +118,9 @@ object DatabaseEncryption {
 
     private fun migrate(context: Context, dbFile: File, passphrase: ByteArray): Boolean {
         val directory = dbFile.parentFile ?: return false
-        val backup = File(directory, DB_NAME + BACKUP_SUFFIX)
-        val staging = File(directory, DB_NAME + STAGING_SUFFIX)
-        val sourceCopy = File(directory, DB_NAME + SOURCE_SUFFIX)
+        val backup = File(directory, dbFile.name + BACKUP_SUFFIX)
+        val staging = File(directory, dbFile.name + STAGING_SUFFIX)
+        val sourceCopy = File(directory, dbFile.name + SOURCE_SUFFIX)
         return try {
             staging.delete()
             deleteSidecarFiles(staging)
@@ -191,9 +191,9 @@ object DatabaseEncryption {
     }
 
     private fun deleteBackupIfVerified(context: Context, dbFile: File, passphrase: ByteArray) {
-        val backup = File(dbFile.parentFile ?: return, DB_NAME + BACKUP_SUFFIX)
+        val backup = File(dbFile.parentFile ?: return, dbFile.name + BACKUP_SUFFIX)
         if (!backup.exists()) return
-        val live = rowCounts(context, DB_NAME, passphrase) ?: return
+        val live = rowCounts(context, dbFile.name, passphrase) ?: return
         // The backup is still plaintext, so it is read as plaintext, never with the passphrase.
         val source = readPlaintext(backup) ?: return
         val matches = live.first == source.conversations.size && live.second == source.messages.size
