@@ -49,6 +49,29 @@ class DatabaseEncryptionTest {
         val counts = DatabaseEncryption.rowCounts(context, DatabaseEncryption.DB_NAME, passphrase!!)
         assertEquals("conversations kept", 1, counts?.first)
         assertEquals("messages kept", 2, counts?.second)
+
+        val leftovers = databaseDirectory().listFiles()
+            ?.filter { it.name.contains(".migration-source") || it.name.contains(".encrypted-staging") }
+            .orEmpty()
+        assertTrue("working files must be cleaned up: $leftovers", leftovers.isEmpty())
+    }
+
+    @Test
+    fun keepsTheOriginalFileWhenThePlaintextCopyCannotBeRead() {
+        // A database file whose header is valid but whose pages are not: the migration reads a
+        // copy, so the file the app is using must come out of a failed attempt byte-identical.
+        val file = createPlaintextHistory()
+        file.writeBytes("SQLite format 3\u0000".toByteArray() + ByteArray(512) { 9 })
+        val before = file.readBytes()
+
+        val passphrase = DatabaseEncryption.prepare(context)
+
+        assertNull("no passphrase when the copy cannot be read", passphrase)
+        assertArrayEquals("original bytes must be untouched", before, file.readBytes())
+        val leftovers = databaseDirectory().listFiles()
+            ?.filter { it.name.contains(".migration-source") || it.name.contains(".encrypted-staging") }
+            .orEmpty()
+        assertTrue("working files must be cleaned up: $leftovers", leftovers.isEmpty())
     }
 
     @Test
@@ -151,6 +174,8 @@ class DatabaseEncryptionTest {
         db.close()
         return file
     }
+
+    private fun databaseDirectory(): File = context.getDatabasePath(DatabaseEncryption.DB_NAME).parentFile!!
 
     private fun deleteDatabaseFiles() {
         val directory = context.getDatabasePath(DatabaseEncryption.DB_NAME).parentFile ?: return

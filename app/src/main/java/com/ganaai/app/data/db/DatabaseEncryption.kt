@@ -2,6 +2,7 @@ package com.ganaai.app.data.db
 
 import android.content.Context
 import android.database.Cursor
+import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase as PlainSQLiteDatabase
 import android.util.Log
 import androidx.room.Room
@@ -33,6 +34,7 @@ object DatabaseEncryption {
     private const val PLAINTEXT_HEADER = "SQLite format 3\u0000"
     private const val BACKUP_SUFFIX = ".plaintext-backup"
     private const val STAGING_SUFFIX = ".encrypted-staging"
+    private const val SOURCE_SUFFIX = ".migration-source"
     /** Above this size the one-time copy is not attempted, so a slow device cannot stall the
      *  first start after the upgrade. The database then simply stays unencrypted. */
     private const val MAX_MIGRATION_BYTES = 32L * 1024L * 1024L
@@ -72,6 +74,16 @@ object DatabaseEncryption {
         }
     }
 
+    /**
+     * Android's default database error handler deletes a database file it judges corrupt. The
+     * migration must never delete anything, so every plaintext open passes this handler instead.
+     */
+    private val noDeleteHandler = object : DatabaseErrorHandler {
+        override fun onCorruption(dbObj: PlainSQLiteDatabase) {
+            Log.w(TAG, "Plaintext database reported corruption; leaving the file in place")
+        }
+    }
+
     /** Conversation and message counts, or null when the database cannot be read. */
     fun rowCounts(context: Context, name: String, passphrase: ByteArray): Pair<Int, Int>? {
         return try {
@@ -108,11 +120,20 @@ object DatabaseEncryption {
         val directory = dbFile.parentFile ?: return false
         val backup = File(directory, DB_NAME + BACKUP_SUFFIX)
         val staging = File(directory, DB_NAME + STAGING_SUFFIX)
+        val sourceCopy = File(directory, DB_NAME + SOURCE_SUFFIX)
         return try {
             staging.delete()
             deleteSidecarFiles(staging)
-            checkpointPlaintext(dbFile)
-            val source = readPlaintext(dbFile)
+            // Read from a copy so that no plaintext open, and no recovery attempt by Android's
+            // SQLite layer, can ever touch the file the app is using today.
+            if (!copyWithSidecars(dbFile, sourceCopy)) {
+                Log.w(TAG, "Could not copy the database; leaving it unencrypted")
+                staging.delete()
+                return false
+            }
+            val source = readPlaintext(sourceCopy)
+            sourceCopy.delete()
+            deleteSidecarFiles(sourceCopy)
             if (source == null) {
                 Log.w(TAG, "Existing database could not be read; leaving it unencrypted")
                 staging.delete()
@@ -163,6 +184,8 @@ object DatabaseEncryption {
         } catch (e: Exception) {
             Log.w(TAG, "Encryption failed; keeping the plaintext database", e)
             staging.delete()
+            sourceCopy.delete()
+            deleteSidecarFiles(sourceCopy)
             false
         }
     }
@@ -174,18 +197,28 @@ object DatabaseEncryption {
         // The backup is still plaintext, so it is read as plaintext, never with the passphrase.
         val source = readPlaintext(backup) ?: return
         val matches = live.first == source.conversations.size && live.second == source.messages.size
+        if (matches) {
+            deleteSidecarFiles(backup)
+        }
         if (matches && backup.delete()) {
             Log.i(TAG, "Removed the plaintext backup after a verified encrypted start")
         }
     }
 
-    private fun checkpointPlaintext(dbFile: File) {
-        try {
-            val db = PlainSQLiteDatabase.openDatabase(dbFile.path, null, PlainSQLiteDatabase.OPEN_READWRITE)
-            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
-            db.close()
+    /** Byte copy of the database and its write-ahead log, so the copy opens with all its data. */
+    private fun copyWithSidecars(source: File, target: File): Boolean {
+        return try {
+            target.delete()
+            deleteSidecarFiles(target)
+            source.copyTo(target, overwrite = true)
+            val sourceWal = File(source.path + "-wal")
+            if (sourceWal.exists()) {
+                sourceWal.copyTo(File(target.path + "-wal"), overwrite = true)
+            }
+            true
         } catch (e: Exception) {
-            Log.w(TAG, "Could not checkpoint the plaintext database", e)
+            Log.w(TAG, "Could not copy the database file", e)
+            false
         }
     }
 
@@ -195,8 +228,15 @@ object DatabaseEncryption {
     )
 
     private fun readPlaintext(file: File): PlainChats? {
+        var open: PlainSQLiteDatabase? = null
         return try {
-            val db = PlainSQLiteDatabase.openDatabase(file.path, null, PlainSQLiteDatabase.OPEN_READONLY)
+            val db = PlainSQLiteDatabase.openDatabase(
+                file.path,
+                null,
+                PlainSQLiteDatabase.OPEN_READWRITE,
+                noDeleteHandler,
+            )
+            open = db
             val conversations = mutableListOf<ConversationEntity>()
             db.rawQuery("SELECT * FROM conversations", null).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -224,11 +264,15 @@ object DatabaseEncryption {
                     )
                 }
             }
-            db.close()
             PlainChats(conversations, messages)
         } catch (e: Exception) {
             Log.w(TAG, "Could not read the plaintext database", e)
             null
+        } finally {
+            try {
+                open?.close()
+            } catch (_: Exception) {
+            }
         }
     }
 
