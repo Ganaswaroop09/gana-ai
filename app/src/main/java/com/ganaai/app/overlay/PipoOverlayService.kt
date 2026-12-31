@@ -349,7 +349,7 @@ class PipoOverlayService : Service() {
 
         // Tapping the bubble is a UI gesture, not a confirmation: suppress the platform's
         // click sound so Pipo stays silent when the microphone is off.
-        view.soundEffectsEnabled = false
+        view.isSoundEffectsEnabled = false
 
         if (!Settings.canDrawOverlays(this)) {
             // Overlay permission can be revoked while the service starts. Adding the view
