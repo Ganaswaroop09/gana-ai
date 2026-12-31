@@ -104,6 +104,16 @@ android {
                 "proguard-rules.pro"
             )
         }
+        debug {
+            // When a release keystore is present the debug APK is signed with the same key, so
+            // every APK we hand out carries the same certificate SHA-1 that is registered with
+            // Firebase. Without a keystore the ordinary debug key is used as before.
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+        }
     }
 
     compileOptions {
