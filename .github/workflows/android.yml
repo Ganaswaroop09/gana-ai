@@ -90,9 +90,16 @@ jobs:
             unzip -p "$APK" resources.arsc | grep -aq "google_app_id" \
               && echo "APK resources contain google_app_id" \
               || { echo "::error::APK resources do not contain google_app_id"; exit 1; }
-            unzip -p "$APK" AndroidManifest.xml | grep -aq "FirebaseInitProvider" \
-              && echo "APK manifest contains FirebaseInitProvider" \
-              || { echo "::error::APK manifest has no FirebaseInitProvider"; exit 1; }
+            # The manifest is binary XML and its string pool may be UTF-16, so read it with
+            # aapt2 and fall back to a raw scan only if aapt2 is missing.
+            AAPT2=$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
+            if [ -n "$AAPT2" ] && "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" 2>/dev/null | grep -q "FirebaseInitProvider"; then
+              echo "APK manifest contains FirebaseInitProvider"
+            elif unzip -p "$APK" AndroidManifest.xml | grep -aq "FirebaseInitProvider"; then
+              echo "APK manifest contains FirebaseInitProvider (raw scan)"
+            else
+              echo "::error::APK manifest has no FirebaseInitProvider"; exit 1
+            fi
           else
             echo "No Firebase config in this build: the APK is the local-only app"
           fi
