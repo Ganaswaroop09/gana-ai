@@ -40,6 +40,26 @@ jobs:
           "$SDKM" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "platform-tools"
           ls "$SDK_ROOT/platforms"
 
+      # Firebase is optional and its config never lives in the repository. When the
+      # GOOGLE_SERVICES_JSON secret is set it is written here, inside the runner only, so the
+      # google-services plugin applies and the APK carries Firebase. Without the secret the
+      # build still succeeds and produces the local-only app.
+      - name: Write Firebase config from repository secret
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "google-services.json written from secret: $(wc -c < app/google-services.json) bytes"
+            if grep -q '"package_name"' app/google-services.json; then
+              echo "config contains a package_name entry"
+            else
+              echo "::warning::google-services.json has no package_name entry"
+            fi
+          else
+            echo "GOOGLE_SERVICES_JSON secret is not set: building the local-only app without Firebase"
+          fi
+
       - name: Cache Gradle
         uses: actions/cache@v4
         with:
@@ -55,6 +75,28 @@ jobs:
 
       - name: Assemble debug APK
         run: ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Confirm Firebase is in the build
+        run: |
+          if [ -f app/google-services.json ]; then
+            GEN="app/build/generated/res/google-services/debug/values/values.xml"
+            if [ ! -f "$GEN" ]; then
+              echo "::error::google-services plugin did not generate resources"
+              exit 1
+            fi
+            grep -q "google_app_id" "$GEN" || { echo "::error::generated values have no google_app_id"; exit 1; }
+            echo "google-services plugin ran; generated resources:"
+            grep -o 'name="[a-z_]*"' "$GEN" | sort -u
+            APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+            unzip -p "$APK" resources.arsc | grep -aq "google_app_id" \
+              && echo "APK resources contain google_app_id" \
+              || { echo "::error::APK resources do not contain google_app_id"; exit 1; }
+            unzip -p "$APK" AndroidManifest.xml | grep -aq "FirebaseInitProvider" \
+              && echo "APK manifest contains FirebaseInitProvider" \
+              || { echo "::error::APK manifest has no FirebaseInitProvider"; exit 1; }
+          else
+            echo "No Firebase config in this build: the APK is the local-only app"
+          fi
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
