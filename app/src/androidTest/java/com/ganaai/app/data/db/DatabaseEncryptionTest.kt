@@ -29,11 +29,15 @@ class DatabaseEncryptionTest {
 
     @Before
     fun clean() {
+        // The application keeps one Room instance open. These tests replace the database file,
+        // so that instance has to be closed first or its next statement fails and kills the run.
+        GanaDatabase.closeInstance()
         deleteDatabaseFiles()
     }
 
     @After
     fun tearDown() {
+        GanaDatabase.closeInstance()
         deleteDatabaseFiles()
     }
 
@@ -80,10 +84,15 @@ class DatabaseEncryptionTest {
         val passphrase = DatabaseEncryption.prepare(context)
         assertNotNull(passphrase)
 
+        // Probe a copy: a plaintext open of a non-database file can make Android's default
+        // error handler delete the file, and the real database has to survive this test.
+        val file = context.getDatabasePath(DatabaseEncryption.DB_NAME)
+        val probe = File(databaseDirectory(), "plaintext-probe.db")
+        file.copyTo(probe, overwrite = true)
         var plaintextReadSucceeded = false
         try {
             val db = PlainSQLiteDatabase.openDatabase(
-                context.getDatabasePath(DatabaseEncryption.DB_NAME).path,
+                probe.path,
                 null,
                 PlainSQLiteDatabase.OPEN_READONLY,
             )
@@ -92,6 +101,8 @@ class DatabaseEncryptionTest {
             plaintextReadSucceeded = true
         } catch (e: Exception) {
             plaintextReadSucceeded = false
+        } finally {
+            probe.delete()
         }
         assertFalse("an encrypted database must not be readable as plaintext", plaintextReadSucceeded)
     }

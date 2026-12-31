@@ -3,6 +3,8 @@ package com.ganaai.app
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.ganaai.app.data.db.GanaDatabase
+import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,6 +18,12 @@ import org.junit.runner.RunWith
 class AppStartupTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @After
+    fun closeDatabase() {
+        // Leave the process clean for the migration tests, which replace the database file.
+        GanaDatabase.closeInstance()
+    }
 
     @Test
     fun mainActivityOpens() {

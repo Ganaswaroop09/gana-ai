@@ -32,6 +32,18 @@ abstract class GanaDatabase : RoomDatabase() {
         @Volatile
         private var instance: GanaDatabase? = null
 
+        /**
+         * Test-only: drop the singleton so a test can replace the database file underneath it.
+         * A live SQLCipher connection to a file that has been swapped out throws
+         * "file is not a database" and takes the process down.
+         */
+        fun closeInstance() {
+            synchronized(this) {
+                instance?.close()
+                instance = null
+            }
+        }
+
         fun getInstance(context: Context): GanaDatabase {
             return instance ?: synchronized(this) {
                 instance ?: build(context.applicationContext).also { instance = it }
