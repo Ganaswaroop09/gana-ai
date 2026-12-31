@@ -2,6 +2,7 @@ package com.ganaai.app.data.firebase
 
 import com.ganaai.app.data.prefs.GanaPreferences
 import com.ganaai.app.voice.GeminiTtsClient
+import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FieldValue
@@ -24,11 +25,12 @@ import kotlinx.coroutines.tasks.await
  * Every operation validates an active authenticated user before accessing Firestore.
  * Room remains the fast local offline cache so the app never breaks offline.
  */
-class FirestoreSyncRepository(
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
-) {
-    private fun requireUid(): String? = auth.currentUser?.uid
+class FirestoreSyncRepository(context: Context) {
+    /** Null in builds without app/google-services.json, so construction never throws. */
+    private val auth: FirebaseAuth? by lazy { FirebaseAvailability.authOrNull(context) }
+    private val firestore: FirebaseFirestore by lazy { FirebaseFirestore.getInstance() }
+
+    private fun requireUid(): String? = auth?.currentUser?.uid
 
     private companion object {
         const val BATCH_LIMIT = 400
@@ -37,11 +39,12 @@ class FirestoreSyncRepository(
     }
 
     suspend fun syncUserProfile(
-        user: FirebaseUser? = auth.currentUser,
+        user: FirebaseUser? = null,
         displayNameOverride: String? = null,
         preferences: GanaPreferences = GanaPreferences(),
     ): Result<Unit> {
-        val activeUser = user ?: return Result.failure(IllegalStateException("Not signed in."))
+        val activeUser = user ?: auth?.currentUser
+            ?: return Result.failure(IllegalStateException("Not signed in."))
         val uid = activeUser.uid
         val data = hashMapOf(
             "displayName" to (displayNameOverride?.takeIf { it.isNotBlank() }

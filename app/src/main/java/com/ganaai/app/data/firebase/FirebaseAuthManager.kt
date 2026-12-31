@@ -1,5 +1,6 @@
 package com.ganaai.app.data.firebase
 
+import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
@@ -15,10 +16,13 @@ import kotlinx.coroutines.tasks.await
  * Supports Email/Password sign-up, login, password reset, display-name updates,
  * and clean logout. All errors map to clear, user-friendly messages.
  */
-class FirebaseAuthManager(
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-) {
-    private val _currentUser = MutableStateFlow<FirebaseUser?>(auth.currentUser)
+class FirebaseAuthManager(context: Context) {
+    private val isConfigured = FirebaseAvailability.isConfigured(context)
+
+    /** Null in builds without app/google-services.json; the app then runs local-only. */
+    private val auth: FirebaseAuth? by lazy { FirebaseAvailability.authOrNull(context) }
+
+    private val _currentUser = MutableStateFlow(if (isConfigured) auth?.currentUser else null)
     val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
 
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -26,20 +30,26 @@ class FirebaseAuthManager(
     }
 
     init {
-        auth.addAuthStateListener(authListener)
+        if (isConfigured) auth?.addAuthStateListener(authListener)
     }
 
+    /** False when this build has no Firebase configuration; sign-in and sync are off. */
+    val isAvailable: Boolean
+        get() = isConfigured
+
     val userId: String?
-        get() = auth.currentUser?.uid
+        get() = auth?.currentUser?.uid
 
     val isSignedIn: Boolean
-        get() = auth.currentUser != null
+        get() = auth?.currentUser != null
 
     suspend fun signUpWithEmail(
         displayName: String,
         email: String,
         password: String,
     ): Result<FirebaseUser> {
+        val auth = this.auth
+            ?: return Result.failure(IllegalStateException(FirebaseAvailability.UNAVAILABLE_MESSAGE))
         val cleanName = displayName.trim()
         val cleanEmail = email.trim()
         if (cleanName.isBlank()) {
@@ -72,6 +82,8 @@ class FirebaseAuthManager(
         email: String,
         password: String,
     ): Result<FirebaseUser> {
+        val auth = this.auth
+            ?: return Result.failure(IllegalStateException(FirebaseAvailability.UNAVAILABLE_MESSAGE))
         val cleanEmail = email.trim()
         if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
             return Result.failure(IllegalArgumentException("Please enter a valid email address."))
@@ -92,6 +104,8 @@ class FirebaseAuthManager(
     }
 
     suspend fun signInWithGoogleIdToken(idToken: String): Result<FirebaseUser> {
+        val auth = this.auth
+            ?: return Result.failure(IllegalStateException(FirebaseAvailability.UNAVAILABLE_MESSAGE))
         val cleanToken = idToken.trim()
         if (cleanToken.isBlank()) {
             return Result.failure(IllegalArgumentException("Google sign-in token was empty."))
@@ -109,6 +123,8 @@ class FirebaseAuthManager(
     }
 
     suspend fun sendPasswordReset(email: String): Result<Unit> {
+        val auth = this.auth
+            ?: return Result.failure(IllegalStateException(FirebaseAvailability.UNAVAILABLE_MESSAGE))
         val cleanEmail = email.trim()
         if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
             return Result.failure(IllegalArgumentException("Please enter a valid email address."))
@@ -122,7 +138,7 @@ class FirebaseAuthManager(
     }
 
     fun signOut() {
-        auth.signOut()
+        auth?.signOut()
         _currentUser.value = null
     }
 

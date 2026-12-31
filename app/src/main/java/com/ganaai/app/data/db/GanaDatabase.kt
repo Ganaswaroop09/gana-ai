@@ -42,11 +42,16 @@ abstract class GanaDatabase : RoomDatabase() {
             // The passphrase lives in the Android Keystore (see DatabaseKey). Null means the
             // Keystore is unavailable on this device or the one-time migration could not be
             // verified, and the database then stays unencrypted rather than becoming unreadable.
-            val passphrase = DatabaseEncryption.prepare(context)
+            // Nothing in the encryption path may stop the app from opening: a Keystore problem,
+            // a missing SQLCipher library or a failed migration all end as "no passphrase", and
+            // the database then opens unencrypted exactly as it did before.
+            val passphrase = runCatching { DatabaseEncryption.prepare(context) }.getOrNull()
             val builder = Room.databaseBuilder(context, GanaDatabase::class.java, DatabaseEncryption.DB_NAME)
                 .addMigrations(MIGRATION_1_2)
             if (passphrase != null) {
-                builder.openHelperFactory(SupportOpenHelperFactory(passphrase))
+                runCatching { SupportOpenHelperFactory(passphrase) }
+                    .getOrNull()
+                    ?.let { builder.openHelperFactory(it) }
             }
             return builder.build()
         }

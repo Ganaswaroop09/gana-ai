@@ -286,7 +286,13 @@ private fun GanaDashboardApp(
     }
 
     val initialStartDestination = remember {
-        if (app.authManager.isSignedIn) GanaDestination.HOME.route else MainActivity.ROUTE_WELCOME
+        // A build without Firebase configuration cannot sign in, so it opens straight into the
+        // dashboard in local-only mode instead of a login screen that could never succeed.
+        if (app.authManager.isSignedIn || !app.authManager.isAvailable) {
+            GanaDestination.HOME.route
+        } else {
+            MainActivity.ROUTE_WELCOME
+        }
     }
 
     fun enterHomeAfterAuth(message: String) {
