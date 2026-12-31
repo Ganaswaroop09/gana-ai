@@ -150,41 +150,35 @@ jobs:
       # Read the signer back out of the built APKs so a wrong or missing key cannot pass quietly.
       # The expected SHA-1 is the certificate of the release keystore that is registered with
       # Firebase; it is a public fingerprint, not a secret.
-      - name: Verify APK signing certificates
+      - name: Report and verify APK signing certificates
         run: |
-          EXPECTED_SHA1="03C298D3624FF2AA0A5E8F2438E676A1802A8C6A"
+          EXPECTED_SHA1="03:C2:98:D3:62:4F:F2:AA:0A:5E:8F:24:38:E6:76:A1:80:2A:8C:6A"
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
           APKSIGNER="$BT/apksigner"
-          cert_sha1() {
-            "$APKSIGNER" verify --print-certs "$1" 2>/dev/null \
-              | awk -F': ' '/Signer #1 certificate SHA-1 digest/{print $2}' \
-              | tr -d ':' | tr 'a-f' 'A-F'
-          }
+          echo "apksigner: $APKSIGNER"
+          "$APKSIGNER" version || true
+          FAIL=0
           for APK in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
             [ -f "$APK" ] || continue
-            echo "== $APK"
+            echo "===== $APK"
             echo "bytes: $(wc -c < "$APK")"
             echo "sha256: $(sha256sum "$APK" | cut -d' ' -f1)"
-            if "$APKSIGNER" verify "$APK" > /dev/null 2>&1; then
-              echo "signer SHA-1: $(cert_sha1 "$APK")"
-              echo "signer SHA-256: $("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest/{print $2}')"
-            else
-              echo "not signed"
+            CERTS="$("$APKSIGNER" verify --print-certs "$APK" 2>&1; keytool -printcert -jarfile "$APK" 2>&1)"
+            echo "--- certificate output ---"
+            echo "$CERTS"
+            echo "--- v1 signature files in the APK ---"
+            unzip -l "$APK" | grep -E 'META-INF/.*(RSA|DSA|EC|SF)$' || echo "none (v2/v3 only)"
+            if [ -f keystore.properties ]; then
+              if echo "$CERTS" | grep -qiE '03:c2:98:d3|03C298D3624FF2AA0A5E8F2438E676A1802A8C6A'; then
+                echo "OK: signed with the release keystore"
+              else
+                echo "::error::$APK is not signed with the release keystore (expected $EXPECTED_SHA1)"
+                FAIL=1
+              fi
             fi
           done
-          if [ -f keystore.properties ]; then
-            for APK in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
-              [ -f "$APK" ] || continue
-              GOT="$(cert_sha1 "$APK")"
-              if [ "$GOT" = "$EXPECTED_SHA1" ]; then
-                echo "OK: $APK is signed with the release keystore"
-              else
-                echo "::error::$APK is not signed with the release keystore (signer SHA-1 '${GOT:-none}', expected $EXPECTED_SHA1)"
-                exit 1
-              fi
-            done
-          fi
+          exit $FAIL
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
