@@ -1017,7 +1017,7 @@ class PipoOverlayService : Service() {
         val willShow = !text.isNullOrBlank()
         statusText = text
         if (overlayView != null && wasShowing != willShow && !isMenuOpen) {
-            positionOverlayForExpandedWidth(expanded = willShow, expandedPx = dpToPx(232f))
+            positionOverlayForExpandedWidth(expanded = willShow, expandedPx = dpToPx(STATUS_BUBBLE_RESERVE_DP))
         }
     }
 
@@ -1056,7 +1056,7 @@ class PipoOverlayService : Service() {
                 if (isDragging) {
                     val bounds = computeSafeBounds()
                     val bubblePx = dpToPx(preferencesState.pipoFloatingSizeDp) + dpToPx(8f)
-                    val extraW = if (!statusText.isNullOrBlank()) dpToPx(232f) else 0
+                    val extraW = if (!statusText.isNullOrBlank()) dpToPx(STATUS_BUBBLE_RESERVE_DP) else 0
                     val maxX = (bounds.right - (bubblePx + extraW)).coerceAtLeast(bounds.left)
                     layoutParams.x = (startParamX + dx).roundToInt().coerceIn(bounds.left, maxX)
                     layoutParams.y = (startParamY + dy).roundToInt().coerceIn(bounds.top, (bounds.bottom - bubblePx).coerceAtLeast(bounds.top))
@@ -1150,7 +1150,7 @@ class PipoOverlayService : Service() {
     private fun snapToNearestEdge(animate: Boolean) {
         val bounds = computeSafeBounds()
         val bubblePx = dpToPx(preferencesState.pipoFloatingSizeDp) + dpToPx(8f)
-        val extraW = if (!statusText.isNullOrBlank()) dpToPx(232f) else 0
+        val extraW = if (!statusText.isNullOrBlank()) dpToPx(STATUS_BUBBLE_RESERVE_DP) else 0
         val maxX = (bounds.right - (bubblePx + extraW)).coerceAtLeast(bounds.left)
         val targetX = if (layoutParams.x + bubblePx / 2 < (bounds.left + bounds.right) / 2) {
             isDockedLeft = true
@@ -1183,7 +1183,7 @@ class PipoOverlayService : Service() {
         val bubblePx = dpToPx(preferencesState.pipoFloatingSizeDp) + dpToPx(8f)
         val widthPx = when {
             isMenuOpen -> bubblePx + dpToPx(156f)
-            !statusText.isNullOrBlank() -> bubblePx + dpToPx(232f)
+            !statusText.isNullOrBlank() -> bubblePx + dpToPx(STATUS_BUBBLE_RESERVE_DP)
             else -> bubblePx
         }
         val heightPx = if (isMenuOpen) dpToPx(308f) else bubblePx
@@ -1335,6 +1335,9 @@ class PipoOverlayService : Service() {
         private const val NOTIFICATION_ID = 3001
         private const val REQUEST_CODE_DISMISS = 3002
         private const val RESTART_SETTLE_DELAY_MS = 280L
+        // FloatingPipoContent caps the status bubble at 236 dp and adds 10 dp of spacing and
+        // 4 dp of padding, so a 232 dp reserve clipped its right edge against the screen.
+        private const val STATUS_BUBBLE_RESERVE_DP = 250f
         private const val MAX_CONSECUTIVE_RECOGNITION_FAILURES = 6
         private const val POST_TTS_SETTLE_DELAY_MS = 380L
 
