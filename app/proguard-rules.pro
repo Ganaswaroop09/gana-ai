@@ -18,3 +18,8 @@
 -dontwarn com.fasterxml.jackson.**
 -dontwarn com.spotify.base.annotations.NotNull
 
+
+# SQLCipher native bridge, loaded by name and reached through reflection in places.
+-keep class net.zetetic.database.** { *; }
+-keep class net.sqlcipher.** { *; }
+-dontwarn net.zetetic.database.**

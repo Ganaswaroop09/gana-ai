@@ -59,6 +59,7 @@ android {
         targetSdk = 36
         versionCode = 6
         versionName = "1.0.5"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiApiKey\"")
         buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$escapedSpotifyClientId\"")
@@ -151,6 +152,9 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
 
+    // SQLCipher: encrypts the local chat database with a Keystore-held passphrase
+    implementation("net.zetetic:sqlcipher-android:4.6.1")
+
     // DataStore Preferences (lightweight settings persistence)
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
@@ -173,4 +177,8 @@ dependencies {
 
     // Pure-JVM unit tests (no device or Android SDK required to run them).
     testImplementation("junit:junit:4.13.2")
+
+    // Instrumented tests run on an emulator (database encryption migration).
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
