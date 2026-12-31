@@ -90,6 +90,26 @@ jobs:
             echo "::notice::keystore secrets are not set: release APK stays unsigned and the debug APK uses the debug key"
           fi
 
+      # The Gemini key is optional as well. app/build.gradle.kts reads GEMINI_API_KEY from
+      # local.properties (git-ignored) and writes it into BuildConfig, which GeminiClient and
+      # GeminiTtsClient read. The file is created here, inside the runner only.
+      - name: Write Gemini key from repository secret
+        env:
+          GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -n "${GEMINI_KEY:-}" ]; then
+            case "$GEMINI_KEY" in
+              *$'\n'*) echo "::error::GEMINI_API_KEY secret contains a newline"; exit 1 ;;
+            esac
+            touch local.properties
+            { grep -v '^GEMINI_API_KEY=' local.properties || true; printf 'GEMINI_API_KEY=%s\n' "$GEMINI_KEY"; } \
+              > local.properties.tmp
+            mv local.properties.tmp local.properties
+            echo "local.properties carries GEMINI_API_KEY (value not printed)"
+          else
+            echo "GEMINI_API_KEY secret is not set: building without the Gemini key"
+          fi
+
       - name: Cache Gradle
         uses: actions/cache@v4
         with:
@@ -132,6 +152,23 @@ jobs:
             fi
           else
             echo "No Firebase config in this build: the APK is the local-only app"
+          fi
+
+      - name: Confirm the Gemini key is compiled in
+        run: |
+          if [ -f local.properties ] && grep -q '^GEMINI_API_KEY=..' local.properties; then
+            BC=$(find app/build/generated -name 'BuildConfig.java' | head -1)
+            if [ -z "$BC" ]; then
+              echo "::error::BuildConfig.java was not generated"
+              exit 1
+            fi
+            if grep -q 'GEMINI_API_KEY = ""' "$BC"; then
+              echo "::error::BuildConfig has an empty GEMINI_API_KEY"
+              exit 1
+            fi
+            echo "BuildConfig carries a Gemini key (value not printed)"
+          else
+            echo "No Gemini key in this build: the app shows its missing-key message"
           fi
 
       - name: Upload debug APK
